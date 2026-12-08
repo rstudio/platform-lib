@@ -17,15 +17,14 @@ import (
 
 	"github.com/c2h5oh/datasize"
 	"github.com/fortytw2/leaktest"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/internal"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/internal/servertest"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/types"
 )
-
-func TestPackage(t *testing.T) { check.TestingT(t) }
 
 type FakeReadCloser struct {
 	io.Reader
@@ -36,21 +35,25 @@ func (*FakeReadCloser) Close() error {
 }
 
 type FileStorageServerSuite struct {
+	suite.Suite
+
 	tempDirHelper servertest.TempDirHelper
 }
 
-func (s *FileStorageServerSuite) SetUpTest(c *check.C) {
+func (s *FileStorageServerSuite) SetupTest() {
 	s.tempDirHelper = servertest.TempDirHelper{}
-	c.Assert(s.tempDirHelper.SetUp(), check.IsNil)
+	s.Require().Nil(s.tempDirHelper.SetUp())
 }
 
-func (s *FileStorageServerSuite) TearDownTest(c *check.C) {
-	c.Assert(s.tempDirHelper.TearDown(), check.IsNil)
+func (s *FileStorageServerSuite) TearDownTest() {
+	s.Require().Nil(s.tempDirHelper.TearDown())
 }
 
-var _ = check.Suite(&FileStorageServerSuite{})
+func TestFileStorageServerSuite(t *testing.T) {
+	suite.Run(t, &FileStorageServerSuite{})
+}
 
-func (s *FileStorageServerSuite) TestNew(c *check.C) {
+func (s *FileStorageServerSuite) TestNew() {
 	wn := &servertest.DummyWaiterNotifier{
 		Ch: make(chan bool, 1),
 	}
@@ -65,21 +68,21 @@ func (s *FileStorageServerSuite) TestNew(c *check.C) {
 	})
 
 	ss := server.(*StorageServer)
-	c.Check(ss.dir, check.Equals, "test")
-	c.Check(ss.class, check.Equals, "classname")
-	c.Check(ss.cacheTimeout, check.Equals, time.Minute)
-	c.Check(ss.walkTimeout, check.Equals, time.Minute*2)
+	s.Equal("test", ss.dir)
+	s.Equal("classname", ss.class)
+	s.Equal(time.Minute, ss.cacheTimeout)
+	s.Equal(time.Minute*2, ss.walkTimeout)
 
 	chunker := ss.chunker.(*internal.DefaultChunkUtils)
-	c.Check(chunker.ChunkSize, check.Equals, uint64(4096))
-	c.Check(chunker.Server, check.Equals, ss)
-	c.Check(chunker.Waiter, check.Equals, wn)
-	c.Check(chunker.Notifier, check.Equals, wn)
-	c.Check(chunker.PollTimeout, check.Equals, rsstorage.DefaultChunkPollTimeout)
-	c.Check(chunker.MaxAttempts, check.Equals, rsstorage.DefaultMaxChunkAttempts)
+	s.Equal(uint64(4096), chunker.ChunkSize)
+	s.Same(ss, chunker.Server)
+	s.Same(wn, chunker.Waiter)
+	s.Same(wn, chunker.Notifier)
+	s.Equal(rsstorage.DefaultChunkPollTimeout, chunker.PollTimeout)
+	s.Equal(rsstorage.DefaultMaxChunkAttempts, chunker.MaxAttempts)
 
-	c.Assert(server.Dir(), check.Equals, "test")
-	c.Assert(server.Type(), check.Equals, rsstorage.StorageTypeFile)
+	s.Require().Equal("test", server.Dir())
+	s.Require().Equal(rsstorage.StorageTypeFile, server.Type())
 }
 
 type fakeFileIO struct {
@@ -212,29 +215,29 @@ func (t *trackableFile) Close() error {
 	return t.FakeFileIOFile.Close()
 }
 
-func (s *FileStorageServerSuite) TestCheckOpenErr(c *check.C) {
+func (s *FileStorageServerSuite) TestCheckOpenErr() {
 	server := &StorageServer{
 		fileIO: &fakeFileIO{
 			statErr: errors.New("open error"),
 		},
 	}
 	ok, _, _, _, err := server.Check(context.Background(), "", "storageaddress")
-	c.Check(ok, check.Equals, false)
-	c.Check(err, check.ErrorMatches, "open error")
+	s.False(ok)
+	s.EqualError(err, "open error")
 }
 
-func (s *FileStorageServerSuite) TestCheckNotExist(c *check.C) {
+func (s *FileStorageServerSuite) TestCheckNotExist() {
 	server := &StorageServer{
 		fileIO: &fakeFileIO{
 			statErr: os.ErrNotExist,
 		},
 	}
 	ok, _, _, _, err := server.Check(context.Background(), "", "storageaddress")
-	c.Check(ok, check.Equals, false)
-	c.Check(err, check.IsNil)
+	s.False(ok)
+	s.NoError(err)
 }
 
-func (s *FileStorageServerSuite) TestCheckOk(c *check.C) {
+func (s *FileStorageServerSuite) TestCheckOk() {
 	now := time.Now()
 	stat := &fakeFileStat{
 		ts: now,
@@ -246,18 +249,18 @@ func (s *FileStorageServerSuite) TestCheckOk(c *check.C) {
 		},
 	}
 	ok, chunked, sz, ts, err := server.Check(context.Background(), "", "storageaddress")
-	c.Check(ok, check.Equals, true)
-	c.Assert(chunked, check.IsNil)
-	c.Check(sz, check.Equals, int64(65))
-	c.Check(ts, servertest.TimeEquals, now)
-	c.Check(err, check.IsNil)
+	s.True(ok)
+	s.Require().Nil(chunked)
+	s.Equal(int64(65), sz)
+	s.Equal(now.Unix(), ts.Unix())
+	s.NoError(err)
 }
 
-func (s *FileStorageServerSuite) TestCheckChunked(c *check.C) {
+func (s *FileStorageServerSuite) TestCheckChunked() {
 	ctx := context.Background()
 	now := time.Now()
 	nowbytes, err := now.MarshalJSON()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	info := []byte(`{malformed:"}`)
 	buf := bytes.NewBuffer(info)
 	stat := &fakeFileStat{
@@ -279,50 +282,52 @@ func (s *FileStorageServerSuite) TestCheckChunked(c *check.C) {
 	}
 
 	ok, _, _, _, err := server.Check(ctx, "", "storageaddress")
-	c.Assert(ok, check.Equals, false)
-	c.Assert(err, check.ErrorMatches, "no chunked directory 'info.json' for storageaddress: info open error")
+	s.Require().False(ok)
+	s.Require().Error(err)
+	s.Require().Regexp("^no chunked directory 'info.json' for storageaddress: info open error$", err.Error())
 
 	fio.openErr = nil
 	ok, _, _, _, err = server.Check(ctx, "", "storageaddress")
-	c.Assert(ok, check.Equals, false)
-	c.Assert(err, check.ErrorMatches, "error decoding chunked directory 'info.json' for storageaddress: .+")
+	s.Require().False(ok)
+	s.Require().Error(err)
+	s.Require().Regexp("^error decoding chunked directory 'info.json' for storageaddress: .+$", err.Error())
 
 	info = []byte(fmt.Sprintf(`{"chunk_size":64,"file_size":3232,"num_chunks":15,"complete":true,"mod_time":%s}`, string(nowbytes)))
 	buf = bytes.NewBuffer(info)
 	file.contents = buf
 	ok, chunked, sz, ts, err := server.Check(ctx, "", "storageaddress")
-	c.Check(ok, check.Equals, true)
-	c.Check(chunked, check.NotNil)
-	c.Check(sz, check.Equals, int64(3232))
-	c.Check(ts, servertest.TimeEquals, now)
-	c.Check(err, check.IsNil)
+	s.True(ok)
+	s.NotNil(chunked)
+	s.Equal(int64(3232), sz)
+	s.Equal(now.Unix(), ts.Unix())
+	s.NoError(err)
 }
 
-func (s *FileStorageServerSuite) TestGetOpenErr(c *check.C) {
+func (s *FileStorageServerSuite) TestGetOpenErr() {
 	server := &StorageServer{
 		fileIO: &fakeFileIO{
 			openErr: errors.New("open error"),
 		},
 	}
 	r, _, _, _, ok, err := server.Get(context.Background(), "", "storageaddress")
-	c.Check(r, check.IsNil)
-	c.Check(ok, check.Equals, false)
-	c.Check(err, check.ErrorMatches, "open error")
+	s.Nil(r)
+	s.False(ok)
+	s.EqualError(err, "open error")
 }
 
-func (s *FileStorageServerSuite) TestGetNotExist(c *check.C) {
+func (s *FileStorageServerSuite) TestGetNotExist() {
 	server := &StorageServer{
 		fileIO: &fakeFileIO{
 			openErr: os.ErrNotExist,
 		},
 	}
 	r, _, _, _, ok, err := server.Get(context.Background(), "", "storageaddress")
-	c.Check(r, check.IsNil)
-	c.Check(ok, check.Equals, false)
-	c.Check(err, check.IsNil)
+	s.Nil(r)
+	s.False(ok)
+	s.NoError(err)
 }
 
-func (s *FileStorageServerSuite) TestGetStatErrClosesFile(c *check.C) {
+func (s *FileStorageServerSuite) TestGetStatErrClosesFile() {
 	closed := false
 	f := &FakeFileIOFile{
 		statErr: errors.New("stat error"),
@@ -336,13 +341,13 @@ func (s *FileStorageServerSuite) TestGetStatErrClosesFile(c *check.C) {
 		},
 	}
 	r, _, _, _, ok, err := server.Get(context.Background(), "", "storageaddress")
-	c.Check(r, check.IsNil)
-	c.Check(ok, check.Equals, false)
-	c.Check(err, check.ErrorMatches, "stat error")
-	c.Check(closed, check.Equals, true)
+	s.Nil(r)
+	s.False(ok)
+	s.EqualError(err, "stat error")
+	s.True(closed)
 }
 
-func (s *FileStorageServerSuite) TestGetOk(c *check.C) {
+func (s *FileStorageServerSuite) TestGetOk() {
 	f := &FakeFileIOFile{
 		stat: &fakeFileStat{},
 	}
@@ -352,13 +357,13 @@ func (s *FileStorageServerSuite) TestGetOk(c *check.C) {
 		},
 	}
 	r, ch, _, _, ok, err := server.Get(context.Background(), "", "storageaddress")
-	c.Check(r, check.DeepEquals, f)
-	c.Check(ok, check.Equals, true)
-	c.Assert(ch, check.IsNil)
-	c.Check(err, check.IsNil)
+	s.Equal(f, r)
+	s.True(ok)
+	s.Require().Nil(ch)
+	s.NoError(err)
 }
 
-func (s *FileStorageServerSuite) TestGetChunked(c *check.C) {
+func (s *FileStorageServerSuite) TestGetChunked() {
 	ctx := context.Background()
 	f := &FakeFileIOFile{
 		stat: &fakeFileStat{
@@ -386,27 +391,27 @@ func (s *FileStorageServerSuite) TestGetChunked(c *check.C) {
 		chunker: chunker,
 	}
 	r, _, _, _, ok, err := server.Get(ctx, "", "storageaddress")
-	c.Check(err, check.ErrorMatches, "error reading chunked directory files for storageaddress: chunked read error")
-	c.Check(ok, check.Equals, false)
-	c.Check(r, check.IsNil)
+	s.EqualError(err, "error reading chunked directory files for storageaddress: chunked read error")
+	s.False(ok)
+	s.Nil(r)
 
 	chunker.ReadErr = nil
 	r, ch, sz, mod, ok, err := server.Get(ctx, "", "storageaddress")
-	c.Check(err, check.IsNil)
-	c.Check(r, check.DeepEquals, rc)
-	c.Check(ok, check.Equals, true)
-	c.Check(ch, check.DeepEquals, &types.ChunksInfo{
+	s.NoError(err)
+	s.Equal(rc, r)
+	s.True(ok)
+	s.Equal(&types.ChunksInfo{
 		ChunkSize: 0,
 		FileSize:  0,
 		ModTime:   time.Time{},
 		NumChunks: 0,
 		Complete:  true,
-	})
-	c.Check(sz, check.Equals, int64(b.Len()))
-	c.Check(mod, check.DeepEquals, now)
+	}, ch)
+	s.Equal(int64(b.Len()), sz)
+	s.Equal(now, mod)
 }
 
-func (s *FileStorageServerSuite) TestFlushFails(c *check.C) {
+func (s *FileStorageServerSuite) TestFlushFails() {
 	server := &StorageServer{
 		fileIO: &fakeFileIO{
 			flush: errors.New("flush error"),
@@ -416,14 +421,14 @@ func (s *FileStorageServerSuite) TestFlushFails(c *check.C) {
 	server.Flush(context.Background(), "", "storageaddress")
 }
 
-func (s *FileStorageServerSuite) TestFlushOk(c *check.C) {
+func (s *FileStorageServerSuite) TestFlushOk() {
 	server := &StorageServer{
 		fileIO: &fakeFileIO{},
 	}
 	server.Flush(context.Background(), "", "storageaddress")
 }
 
-func (s *FileStorageServerSuite) TestPutOpenErr(c *check.C) {
+func (s *FileStorageServerSuite) TestPutOpenErr() {
 	server := &StorageServer{
 		fileIO: &fakeFileIO{
 			openStagingErr: errors.New("open staging error"),
@@ -433,10 +438,10 @@ func (s *FileStorageServerSuite) TestPutOpenErr(c *check.C) {
 		return "", "", nil
 	}
 	_, _, err := server.Put(context.Background(), resolve, "", "storageaddress")
-	c.Check(err, check.ErrorMatches, "open staging error")
+	s.EqualError(err, "open staging error")
 }
 
-func (s *FileStorageServerSuite) TestPutResolveErr(c *check.C) {
+func (s *FileStorageServerSuite) TestPutResolveErr() {
 	f := &FakeFileIOFile{
 		close: errors.New("close error"),
 	}
@@ -449,10 +454,10 @@ func (s *FileStorageServerSuite) TestPutResolveErr(c *check.C) {
 		return "", "", errors.New("resolver error")
 	}
 	_, _, err := server.Put(context.Background(), resolve, "", "storageaddress")
-	c.Check(err, check.ErrorMatches, "resolver error\nclose error")
+	s.EqualError(err, "resolver error\nclose error")
 }
 
-func (s *FileStorageServerSuite) TestPutResolveErrPreserved(c *check.C) {
+func (s *FileStorageServerSuite) TestPutResolveErrPreserved() {
 	f := &FakeFileIOFile{
 		close: errors.New("close file error"),
 	}
@@ -465,10 +470,10 @@ func (s *FileStorageServerSuite) TestPutResolveErrPreserved(c *check.C) {
 		return "", "", errors.New("resolver error")
 	}
 	_, _, err := server.Put(context.Background(), resolve, "", "storageaddress")
-	c.Check(err, check.ErrorMatches, "resolver error\nclose file error")
+	s.EqualError(err, "resolver error\nclose file error")
 }
 
-func (s *FileStorageServerSuite) TestPutMkDirError(c *check.C) {
+func (s *FileStorageServerSuite) TestPutMkDirError() {
 	f := &FakeFileIOFile{}
 	server := &StorageServer{
 		fileIO: &fakeFileIO{
@@ -480,10 +485,10 @@ func (s *FileStorageServerSuite) TestPutMkDirError(c *check.C) {
 		return "", "", nil
 	}
 	_, _, err := server.Put(context.Background(), resolve, "custom_dir", "storageaddress")
-	c.Check(err, check.ErrorMatches, "mkdir error")
+	s.EqualError(err, "mkdir error")
 }
 
-func (s *FileStorageServerSuite) TestPutMkDirErrorIgnored(c *check.C) {
+func (s *FileStorageServerSuite) TestPutMkDirErrorIgnored() {
 	f := &FakeFileIOFile{}
 	server := &StorageServer{
 		fileIO: &fakeFileIO{
@@ -496,10 +501,10 @@ func (s *FileStorageServerSuite) TestPutMkDirErrorIgnored(c *check.C) {
 	}
 	// Since the `dir` parameter is blank, we don't attempt to create a custom dir
 	_, _, err := server.Put(context.Background(), resolve, "", "storageaddress")
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 }
 
-func (s *FileStorageServerSuite) TestPutMoveError(c *check.C) {
+func (s *FileStorageServerSuite) TestPutMoveError() {
 	f := &FakeFileIOFile{}
 	server := &StorageServer{
 		fileIO: &fakeFileIO{
@@ -511,10 +516,10 @@ func (s *FileStorageServerSuite) TestPutMoveError(c *check.C) {
 		return "", "", nil
 	}
 	_, _, err := server.Put(context.Background(), resolve, "", "storageaddress")
-	c.Check(err, check.ErrorMatches, "staging to perm error")
+	s.EqualError(err, "staging to perm error")
 }
 
-func (s *FileStorageServerSuite) TestPutOk(c *check.C) {
+func (s *FileStorageServerSuite) TestPutOk() {
 	f := &FakeFileIOFile{}
 	ffi := &fakeFileIO{
 		openStaging: f,
@@ -526,13 +531,13 @@ func (s *FileStorageServerSuite) TestPutOk(c *check.C) {
 		return "", "", nil
 	}
 	d, a, err := server.Put(context.Background(), resolve, "", "storageaddress")
-	c.Check(err, check.IsNil)
-	c.Check(ffi.permanent, check.Equals, "storageaddress")
-	c.Check(d, check.Equals, "")
-	c.Check(a, check.Equals, "storageaddress")
+	s.NoError(err)
+	s.Equal("storageaddress", ffi.permanent)
+	s.Equal("", d)
+	s.Equal("storageaddress", a)
 }
 
-func (s *FileStorageServerSuite) TestPutChunked(c *check.C) {
+func (s *FileStorageServerSuite) TestPutChunked() {
 	ctx := context.Background()
 	f := &servertest.DummyChunkUtils{
 		WriteErr: errors.New("write error"),
@@ -545,22 +550,22 @@ func (s *FileStorageServerSuite) TestPutChunked(c *check.C) {
 	}
 
 	_, _, err := server.PutChunked(ctx, resolve, "", "", 0)
-	c.Check(err, check.ErrorMatches, "cache only supports pre-addressed chunked put commands")
+	s.EqualError(err, "cache only supports pre-addressed chunked put commands")
 
 	_, _, err = server.PutChunked(ctx, resolve, "", "storageaddress", 0)
-	c.Check(err, check.ErrorMatches, "cache only supports pre-sized chunked put commands")
+	s.EqualError(err, "cache only supports pre-sized chunked put commands")
 
 	_, _, err = server.PutChunked(ctx, resolve, "", "storageaddress", 25)
-	c.Check(err, check.ErrorMatches, "write error")
+	s.EqualError(err, "write error")
 
 	f.WriteErr = nil
 	d, a, err := server.PutChunked(ctx, resolve, "dir", "storageaddress", 25)
-	c.Check(err, check.IsNil)
-	c.Assert(d, check.Equals, "dir")
-	c.Assert(a, check.Equals, "storageaddress")
+	s.NoError(err)
+	s.Require().Equal("dir", d)
+	s.Require().Equal("storageaddress", a)
 }
 
-func (s *FileStorageServerSuite) TestPutOkDeferredAddress(c *check.C) {
+func (s *FileStorageServerSuite) TestPutOkDeferredAddress() {
 	f := &FakeFileIOFile{}
 	ffi := &fakeFileIO{
 		openStaging: f,
@@ -576,13 +581,13 @@ func (s *FileStorageServerSuite) TestPutOkDeferredAddress(c *check.C) {
 	// Note that we don't provide a dir and address here since the
 	// resolver will provide it instead.
 	d, a, err := server.Put(context.Background(), resolve, "", "")
-	c.Check(err, check.IsNil)
-	c.Check(ffi.permanent, check.Equals, "mydir/deferred")
-	c.Check(d, check.Equals, "mydir")
-	c.Check(a, check.Equals, "deferred")
+	s.NoError(err)
+	s.Equal("mydir/deferred", ffi.permanent)
+	s.Equal("mydir", d)
+	s.Equal("deferred", a)
 }
 
-func (s *FileStorageServerSuite) TestPutOkCleanupFailure(c *check.C) {
+func (s *FileStorageServerSuite) TestPutOkCleanupFailure() {
 	f := &FakeFileIOFile{}
 	server := &StorageServer{
 		fileIO: &fakeFileIO{
@@ -594,14 +599,14 @@ func (s *FileStorageServerSuite) TestPutOkCleanupFailure(c *check.C) {
 		return "", "", nil
 	}
 	_, _, err := server.Put(context.Background(), resolve, "", "storageaddress")
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 }
 
-func (s *FileStorageServerSuite) TestRemove(c *check.C) {
+func (s *FileStorageServerSuite) TestRemove() {
 	ctx := context.Background()
 	now := time.Now()
 	nowbytes, err := now.MarshalJSON()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	info := []byte(fmt.Sprintf(`{"chunk_size":64,"file_size":3232,"num_chunks":15,"complete":true,"mod_time":%s}`, string(nowbytes)))
 	buf := bytes.NewBuffer(info)
 	f := &FakeFileIOFile{
@@ -621,15 +626,15 @@ func (s *FileStorageServerSuite) TestRemove(c *check.C) {
 		fileIO: fileIO,
 	}
 	err = server.Remove(ctx, "", "storageaddress")
-	c.Check(err, check.ErrorMatches, "stat error")
+	s.EqualError(err, "stat error")
 
 	fileIO.statErr = nil
 	err = server.Remove(ctx, "", "storageaddress")
-	c.Check(err, check.ErrorMatches, "remove error")
+	s.EqualError(err, "remove error")
 
 	fileIO.remove = nil
 	err = server.Remove(ctx, "", "storageaddress")
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	buf = bytes.NewBuffer(info)
 	f = &FakeFileIOFile{
@@ -638,7 +643,7 @@ func (s *FileStorageServerSuite) TestRemove(c *check.C) {
 	fileIO.open = f
 	stat.dir = true
 	err = server.Remove(ctx, "", "storageaddress")
-	c.Check(err, check.ErrorMatches, "remove all error")
+	s.EqualError(err, "remove all error")
 
 	buf = bytes.NewBuffer(info)
 	f = &FakeFileIOFile{
@@ -647,125 +652,125 @@ func (s *FileStorageServerSuite) TestRemove(c *check.C) {
 	fileIO.open = f
 	fileIO.removeAll = nil
 	err = server.Remove(ctx, "", "storageaddress")
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 }
 
-func (s *FileStorageServerSuite) TestUsage(c *check.C) {
+func (s *FileStorageServerSuite) TestUsage() {
 	tempdir, err := os.MkdirTemp("", "")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	defer func(path string) {
 		removeErr := os.RemoveAll(path)
 		if removeErr != nil {
-			c.Logf("unable to remove temp directory: %s", removeErr.Error())
+			s.T().Logf("unable to remove temp directory: %s", removeErr.Error())
 		}
 	}(tempdir)
 
 	fileContents1 := make([]byte, int64(10*datasize.KB))
 	_, readErr := rand.Read(fileContents1)
-	c.Assert(readErr, check.IsNil)
+	s.Require().NoError(readErr)
 	fileContents2 := make([]byte, int64(20*datasize.KB))
 	_, readErr = rand.Read(fileContents2)
-	c.Assert(readErr, check.IsNil)
+	s.Require().NoError(readErr)
 	fileContents3 := make([]byte, int64(30*datasize.KB))
 	_, readErr = rand.Read(fileContents3)
-	c.Assert(readErr, check.IsNil)
+	s.Require().NoError(readErr)
 	fileContents4 := make([]byte, int64(5*datasize.KB))
 	_, readErr = rand.Read(fileContents4)
-	c.Assert(readErr, check.IsNil)
+	s.Require().NoError(readErr)
 	fileContents5 := make([]byte, int64(15*datasize.KB))
 	_, readErr = rand.Read(fileContents5)
-	c.Assert(readErr, check.IsNil)
+	s.Require().NoError(readErr)
 	dir1, err := os.MkdirTemp(tempdir, "dutest")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	dir2, err := os.MkdirTemp(dir1, "another")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	defer func(path string) {
 		removeErr := os.RemoveAll(path)
 		if removeErr != nil {
-			c.Logf("unable to remove test directory: %s", removeErr.Error())
+			s.T().Logf("unable to remove test directory: %s", removeErr.Error())
 		}
 	}(dir1)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = os.WriteFile(filepath.Join(tempdir, "test1"), fileContents1, 0644)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = os.WriteFile(filepath.Join(dir1, "test2"), fileContents2, 0644)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = os.WriteFile(filepath.Join(dir1, "test3"), fileContents3, 0644)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = os.WriteFile(filepath.Join(dir2, "test4"), fileContents4, 0644)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = os.WriteFile(filepath.Join(dir2, "test5"), fileContents5, 0644)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	server := &StorageServer{
 		dir:          tempdir,
 		cacheTimeout: time.Minute,
 	}
 	fsUsage, err := server.CalculateUsage()
-	c.Assert(err, check.IsNil)
-	c.Assert(fsUsage.SizeBytes > datasize.ByteSize(0), check.Equals, true)
-	c.Assert(fsUsage.FreeBytes > datasize.ByteSize(0), check.Equals, true)
-	c.Assert(fsUsage.UsedBytes, check.Equals, 80*datasize.KB)
+	s.Require().NoError(err)
+	s.Require().True(fsUsage.SizeBytes > datasize.ByteSize(0))
+	s.Require().True(fsUsage.FreeBytes > datasize.ByteSize(0))
+	s.Require().Equal(80*datasize.KB, fsUsage.UsedBytes)
 }
 
-func (s *FileStorageServerSuite) TestUsageTimeout(c *check.C) {
+func (s *FileStorageServerSuite) TestUsageTimeout() {
 	tempdir, err := os.MkdirTemp("", "")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	defer func(path string) {
 		removeErr := os.RemoveAll(path)
 		if removeErr != nil {
-			c.Logf("unable to remove temp directory")
+			s.T().Logf("unable to remove temp directory")
 		}
 	}(tempdir)
 
 	fileContents1 := make([]byte, int64(10*datasize.KB))
 	_, readErr := rand.Read(fileContents1)
-	c.Assert(readErr, check.IsNil)
+	s.Require().NoError(readErr)
 	fileContents2 := make([]byte, int64(20*datasize.KB))
 	_, readErr = rand.Read(fileContents2)
-	c.Assert(readErr, check.IsNil)
+	s.Require().NoError(readErr)
 	fileContents3 := make([]byte, int64(30*datasize.KB))
 	_, readErr = rand.Read(fileContents3)
-	c.Assert(readErr, check.IsNil)
+	s.Require().NoError(readErr)
 	fileContents4 := make([]byte, int64(5*datasize.KB))
 	_, readErr = rand.Read(fileContents4)
-	c.Assert(readErr, check.IsNil)
+	s.Require().NoError(readErr)
 	fileContents5 := make([]byte, int64(15*datasize.KB))
 	_, readErr = rand.Read(fileContents5)
-	c.Assert(readErr, check.IsNil)
+	s.Require().NoError(readErr)
 	dir1, err := os.MkdirTemp(tempdir, "dutest")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	dir2, err := os.MkdirTemp(dir1, "another")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	defer func(path string) {
 		removeErr := os.RemoveAll(path)
 		if removeErr != nil {
-			c.Logf("unable to remove test directory: %s", removeErr.Error())
+			s.T().Logf("unable to remove test directory: %s", removeErr.Error())
 		}
 	}(dir1)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = os.WriteFile(filepath.Join(tempdir, "test1"), fileContents1, 0644)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = os.WriteFile(filepath.Join(dir1, "test2"), fileContents2, 0644)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = os.WriteFile(filepath.Join(dir1, "test3"), fileContents3, 0644)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = os.WriteFile(filepath.Join(dir2, "test4"), fileContents4, 0644)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = os.WriteFile(filepath.Join(dir2, "test5"), fileContents5, 0644)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	server := &StorageServer{
 		dir: tempdir,
 	}
 	fsUsage, err := server.CalculateUsage()
-	c.Assert(err, check.NotNil)
-	c.Assert(fsUsage.SizeBytes, check.Equals, datasize.ByteSize(0))
-	c.Assert(fsUsage.FreeBytes, check.Equals, datasize.ByteSize(0))
-	c.Assert(fsUsage.UsedBytes, check.Equals, 0*datasize.KB)
+	s.Require().Error(err)
+	s.Require().Equal(datasize.ByteSize(0), fsUsage.SizeBytes)
+	s.Require().Equal(datasize.ByteSize(0), fsUsage.FreeBytes)
+	s.Require().Equal(0*datasize.KB, fsUsage.UsedBytes)
 }
 
-func (s *FileStorageServerSuite) TestDiskUsage(c *check.C) {
+func (s *FileStorageServerSuite) TestDiskUsage() {
 	testFiles := 10
 	testStr := []byte("hello world")
 
@@ -774,23 +779,23 @@ func (s *FileStorageServerSuite) TestDiskUsage(c *check.C) {
 	for i := 0; i < testFiles; i++ {
 		f, _ := os.CreateTemp("testdata", "*")
 		_, writeErr := f.Write(testStr)
-		c.Assert(writeErr, check.IsNil)
+		s.Require().NoError(writeErr)
 		expectedSize += len(testStr)
 
 		defer func(name string) {
 			removeErr := os.Remove(name)
 			if removeErr != nil {
-				c.Logf("unable to remove test file: %s", removeErr)
+				s.T().Logf("unable to remove test file: %s", removeErr)
 			}
 		}(f.Name())
 	}
 
 	sz, err := diskUsage("testdata", time.Minute, time.Second)
-	c.Assert(err, check.IsNil)
-	c.Check(uint64(sz), check.Equals, uint64(expectedSize))
+	s.Require().NoError(err)
+	s.Equal(uint64(expectedSize), uint64(sz))
 }
 
-func (s *FileStorageServerSuite) TestDiskUsageCacheTimeout(c *check.C) {
+func (s *FileStorageServerSuite) TestDiskUsageCacheTimeout() {
 	testFiles := 10
 	testStr := []byte("hello world")
 
@@ -799,22 +804,22 @@ func (s *FileStorageServerSuite) TestDiskUsageCacheTimeout(c *check.C) {
 	for i := 0; i < testFiles; i++ {
 		f, _ := os.CreateTemp("testdata", "*")
 		_, writeErr := f.Write(testStr)
-		c.Assert(writeErr, check.IsNil)
+		s.Require().NoError(writeErr)
 		expectedSize += len(testStr)
 
 		defer func(name string) {
 			removeErr := os.Remove(name)
 			if removeErr != nil {
-				c.Logf("unable to remove test file: %s", removeErr.Error())
+				s.T().Logf("unable to remove test file: %s", removeErr.Error())
 			}
 		}(f.Name())
 	}
 
 	_, err := diskUsage("testdata", time.Nanosecond, time.Minute)
-	c.Assert(err, check.Equals, cacheTimeoutErr)
+	s.Require().ErrorIs(err, cacheTimeoutErr)
 }
 
-func (s *FileStorageServerSuite) TestDiskUsageWalkTimeout(c *check.C) {
+func (s *FileStorageServerSuite) TestDiskUsageWalkTimeout() {
 	testFiles := 10
 	testStr := []byte("hello world")
 
@@ -823,50 +828,54 @@ func (s *FileStorageServerSuite) TestDiskUsageWalkTimeout(c *check.C) {
 	for i := 0; i < testFiles; i++ {
 		f, _ := os.CreateTemp("testdata", "*")
 		_, writeErr := f.Write(testStr)
-		c.Assert(writeErr, check.IsNil)
+		s.Require().NoError(writeErr)
 		expectedSize += len(testStr)
 
 		defer func(name string) {
 			err := os.Remove(name)
 			if err != nil {
-				c.Logf("unable to remove test file: %s", err.Error())
+				s.T().Logf("unable to remove test file: %s", err.Error())
 			}
 		}(f.Name())
 	}
 
 	_, err := diskUsage("testdata", time.Minute, time.Nanosecond)
-	c.Assert(err, check.Equals, walkTimeoutErr)
+	s.Require().ErrorIs(err, walkTimeoutErr)
 }
 
-var _ = check.Suite(&FileEnumerationSuite{})
+func TestFileEnumerationSuite(t *testing.T) {
+	suite.Run(t, &FileEnumerationSuite{})
+}
 
 type FileEnumerationSuite struct {
+	suite.Suite
+
 	tempDirHelper servertest.TempDirHelper
 }
 
-func (s *FileEnumerationSuite) SetUpTest(c *check.C) {
+func (s *FileEnumerationSuite) SetupTest() {
 	s.tempDirHelper = servertest.TempDirHelper{}
-	c.Assert(s.tempDirHelper.SetUp(), check.IsNil)
+	s.Require().Nil(s.tempDirHelper.SetUp())
 }
 
-func (s *FileEnumerationSuite) TearDownTest(c *check.C) {
-	c.Assert(s.tempDirHelper.TearDown(), check.IsNil)
+func (s *FileEnumerationSuite) TearDownTest() {
+	s.Require().Nil(s.tempDirHelper.TearDown())
 }
 
-func createTempFile(dir, file, data string, c *check.C) {
+func createTempFile(dir, file, data string, c *testing.T) {
 	err := os.MkdirAll(dir, 0700)
-	c.Assert(err, check.IsNil)
+	require.NoError(c, err)
 
 	temp := filepath.Join(dir, file)
 	t, err := os.Create(temp)
-	c.Assert(err, check.IsNil)
+	require.NoError(c, err)
 	_, err = t.WriteString(data)
-	c.Assert(err, check.IsNil)
+	require.NoError(c, err)
 	err = t.Close()
-	c.Assert(err, check.IsNil)
+	require.NoError(c, err)
 }
 
-func (s *FileEnumerationSuite) TestEnumerate(c *check.C) {
+func (s *FileEnumerationSuite) TestEnumerate() {
 	ctx := context.Background()
 	server := &StorageServer{
 		dir:    s.tempDirHelper.Dir(),
@@ -883,9 +892,9 @@ func (s *FileEnumerationSuite) TestEnumerate(c *check.C) {
 	}
 
 	// Create some files
-	createTempFile(server.dir, "PACKAGES", "some data", c)
-	createTempFile(filepath.Join(server.dir, "af"), "data.json", "{\"val\":\"test\"}", c)
-	createTempFile(filepath.Join(server.dir, "af/test"), "data2.json", "{\"val\":\"test2\"}", c)
+	createTempFile(server.dir, "PACKAGES", "some data", s.T())
+	createTempFile(filepath.Join(server.dir, "af"), "data.json", "{\"val\":\"test\"}", s.T())
+	createTempFile(filepath.Join(server.dir, "af/test"), "data2.json", "{\"val\":\"test2\"}", s.T())
 
 	// Create some chunked data
 	resolve := func(w io.Writer) (string, string, error) {
@@ -896,15 +905,15 @@ func (s *FileEnumerationSuite) TestEnumerate(c *check.C) {
 
 	sz := uint64(len(servertest.TestDESC))
 	_, _, err := server.PutChunked(ctx, resolve, "dir", "DESCRIPTION", sz)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	_, _, err = server.PutChunked(ctx, resolve, "", "DESCRIPTION2", sz)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	// Successfully enumerate files
 	en, err := server.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{
 		{
 			Dir:     "",
 			Address: "DESCRIPTION2",
@@ -927,52 +936,52 @@ func (s *FileEnumerationSuite) TestEnumerate(c *check.C) {
 			Dir:     "af/test",
 			Address: "data2.json",
 		},
-	})
+	}, en)
 }
 
-func (s *FileEnumerationSuite) TestEnumeratePrefix(c *check.C) {
+func (s *FileEnumerationSuite) TestEnumeratePrefix() {
 	ctx := context.Background()
 	server := &StorageServer{
 		dir:    s.tempDirHelper.Dir(),
 		fileIO: &defaultFileIO{},
 	}
 
-	createTempFile(server.dir, "GIT_1_2_3.gob", "legacy", c)
-	createTempFile(server.dir, "GIT_44_55_66.gob", "legacy", c)
-	createTempFile(server.dir, "27_GIT_1_2_3.gob", "current", c)
-	createTempFile(server.dir, "PACKAGES", "unrelated", c)
-	createTempFile(filepath.Join(server.dir, "upsi"), "GIT_9_9_9.gob", "nested, not root", c)
-	createTempFile(filepath.Join(server.dir, "GIT_dir"), "inner.gob", "inside the prefix", c)
+	createTempFile(server.dir, "GIT_1_2_3.gob", "legacy", s.T())
+	createTempFile(server.dir, "GIT_44_55_66.gob", "legacy", s.T())
+	createTempFile(server.dir, "27_GIT_1_2_3.gob", "current", s.T())
+	createTempFile(server.dir, "PACKAGES", "unrelated", s.T())
+	createTempFile(filepath.Join(server.dir, "upsi"), "GIT_9_9_9.gob", "nested, not root", s.T())
+	createTempFile(filepath.Join(server.dir, "GIT_dir"), "inner.gob", "inside the prefix", s.T())
 
 	// Root-level prefix: matches the two flat legacy keys, plus everything under
 	// a directory whose own name is within the prefix. It does NOT match the
 	// same-named file under upsi/, whose key is "upsi/GIT_9_9_9.gob".
 	en, err := server.EnumeratePrefix(ctx, "GIT_")
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{
 		{Dir: "", Address: "GIT_1_2_3.gob"},
 		{Dir: "", Address: "GIT_44_55_66.gob"},
 		{Dir: "GIT_dir", Address: "inner.gob"},
-	})
+	}, en)
 
 	// A prefix that descends into a directory.
 	en, err = server.EnumeratePrefix(ctx, "upsi/GIT_")
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{
 		{Dir: "upsi", Address: "GIT_9_9_9.gob"},
-	})
+	}, en)
 
 	// A prefix matching nothing yields an empty slice, not an error.
 	en, err = server.EnumeratePrefix(ctx, "NOPE_")
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.HasLen, 0)
+	s.Require().NoError(err)
+	s.Len(en, 0)
 
 	// An empty prefix is equivalent to Enumerate.
 	en, err = server.EnumeratePrefix(ctx, "")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	all, err := server.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, all)
+	s.Require().NoError(err)
+	s.Equal(all, en)
 }
 
 // TestEnumeratePrefixPrunesUnmatchedSubtrees asserts the performance property
@@ -989,9 +998,9 @@ func (s *FileEnumerationSuite) TestEnumeratePrefix(c *check.C) {
 // Without this, dropping the fs.SkipDir would restore the full walk with every
 // other test still green, which is exactly the silent regression this API exists
 // to prevent.
-func (s *FileEnumerationSuite) TestEnumeratePrefixPrunesUnmatchedSubtrees(c *check.C) {
+func (s *FileEnumerationSuite) TestEnumeratePrefixPrunesUnmatchedSubtrees() {
 	if os.Geteuid() == 0 {
-		c.Skip("running as root: mode 0000 does not deny access, so the tripwire cannot arm")
+		s.T().Skip("running as root: mode 0000 does not deny access, so the tripwire cannot arm")
 	}
 
 	ctx := context.Background()
@@ -1000,33 +1009,31 @@ func (s *FileEnumerationSuite) TestEnumeratePrefixPrunesUnmatchedSubtrees(c *che
 		fileIO: &defaultFileIO{},
 	}
 
-	createTempFile(server.dir, "GIT_1_2_3.gob", "legacy", c)
+	createTempFile(server.dir, "GIT_1_2_3.gob", "legacy", s.T())
 
 	// A subtree the walk must not enter. Unreadable, so entering it produces a
 	// log record we can detect.
 	unreadable := filepath.Join(server.dir, "unreadable")
-	createTempFile(unreadable, "buried.gob", "should never be visited", c)
-	c.Assert(os.Chmod(unreadable, 0o000), check.IsNil)
+	createTempFile(unreadable, "buried.gob", "should never be visited", s.T())
+	s.Require().Nil(os.Chmod(unreadable, 0o000))
 	defer func() {
 		// Restore so the suite's TearDownTest can remove the tree.
-		c.Assert(os.Chmod(unreadable, 0o700), check.IsNil)
+		s.Require().Nil(os.Chmod(unreadable, 0o700))
 	}()
 
 	// Enumerate walks into it and trips the wire.
 	walkLogs := countLogRecords(func() { _, _ = server.Enumerate(ctx) })
-	c.Check(walkLogs > 0, check.Equals, true,
-		check.Commentf("expected Enumerate to descend into the unreadable directory and log"))
+	s.True(walkLogs > 0, "expected Enumerate to descend into the unreadable directory and log")
 
 	// EnumeratePrefix prunes it and does not.
 	prefixLogs := countLogRecords(func() {
 		items, err := server.EnumeratePrefix(ctx, "GIT_")
-		c.Assert(err, check.IsNil)
-		c.Check(items, check.DeepEquals, []types.StoredItem{
+		s.Require().NoError(err)
+		s.Equal([]types.StoredItem{
 			{Dir: "", Address: "GIT_1_2_3.gob"},
-		})
+		}, items)
 	})
-	c.Check(prefixLogs, check.Equals, 0,
-		check.Commentf("EnumeratePrefix descended into a subtree that cannot match the prefix"))
+	s.Equal(0, prefixLogs, "EnumeratePrefix descended into a subtree that cannot match the prefix")
 }
 
 // countLogRecords runs fn with the default slog logger swapped for one that
@@ -1056,7 +1063,7 @@ func (h *countingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 
 func (h *countingHandler) WithGroup(string) slog.Handler { return h }
 
-func (s *FileEnumerationSuite) TestEnumerateWalkTimeout(c *check.C) {
+func (s *FileEnumerationSuite) TestEnumerateWalkTimeout() {
 	testFiles := 10
 	testStr := []byte("hello world")
 
@@ -1065,19 +1072,19 @@ func (s *FileEnumerationSuite) TestEnumerateWalkTimeout(c *check.C) {
 	for i := 0; i < testFiles; i++ {
 		f, _ := os.CreateTemp("testdata", "*")
 		_, writeErr := f.Write(testStr)
-		c.Assert(writeErr, check.IsNil)
+		s.Require().NoError(writeErr)
 		expectedSize += len(testStr)
 
 		defer func(name string) {
 			err := os.Remove(name)
 			if err != nil {
-				c.Logf("unable to remove test file: %s", err.Error())
+				s.T().Logf("unable to remove test file: %s", err.Error())
 			}
 		}(f.Name())
 	}
 
 	_, err := enumerate(context.Background(), "testdata", "", time.Nanosecond)
-	c.Assert(err, check.Equals, walkTimeoutErr)
+	s.Require().ErrorIs(err, walkTimeoutErr)
 }
 
 // TestEnumerateWalkTimeoutDoesNotLeakWalker covers the abandoned-walker case.
@@ -1091,20 +1098,20 @@ func (s *FileEnumerationSuite) TestEnumerateWalkTimeout(c *check.C) {
 // drains into the buffer and exits on its own, so there is no blocked send to
 // leak and the test would pass whether or not the walker can be stopped. That is
 // what made an earlier version of this test vacuous.
-func (s *FileEnumerationSuite) TestEnumerateWalkTimeoutDoesNotLeakWalker(c *check.C) {
+func (s *FileEnumerationSuite) TestEnumerateWalkTimeoutDoesNotLeakWalker() {
 	dir := s.tempDirHelper.Dir()
 	for i := range enumerateChanBuffer * 2 {
-		createTempFile(dir, fmt.Sprintf("file-%d", i), "hello world", c)
+		createTempFile(dir, fmt.Sprintf("file-%d", i), "hello world", s.T())
 	}
 
 	// leaktest snapshots goroutines when it is called, so it has to be armed
 	// after the fixture work above and before the call under test.
-	defer leaktest.Check(c)()
+	defer leaktest.Check(s.T())()
 
 	// A nanosecond stall timeout makes the reader give up immediately, while the
 	// walker is still blocked trying to hand over item 257.
 	_, err := enumerate(context.Background(), dir, "", time.Nanosecond)
-	c.Assert(err, check.Equals, walkTimeoutErr)
+	s.Require().ErrorIs(err, walkTimeoutErr)
 }
 
 // A cancelled walk that produces no matching items must still report the
@@ -1115,18 +1122,18 @@ func (s *FileEnumerationSuite) TestEnumerateWalkTimeoutDoesNotLeakWalker(c *chec
 // completion and return an empty list and a NIL error. A caller that had already
 // given up was told the store was empty, and on a large tree it waited out the
 // whole walk to hear it.
-func (s *FileEnumerationSuite) TestEnumerateCancelledWithNoMatchesReportsCancellation(c *check.C) {
+func (s *FileEnumerationSuite) TestEnumerateCancelledWithNoMatchesReportsCancellation() {
 	dir := s.tempDirHelper.Dir()
-	createTempFile(dir, "PACKAGES", "some data", c)
-	createTempFile(filepath.Join(dir, "af"), "data.json", "{}", c)
+	createTempFile(dir, "PACKAGES", "some data", s.T())
+	createTempFile(filepath.Join(dir, "af"), "data.json", "{}", s.T())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	// "nomatch" selects none of the files above, so no send is ever attempted.
 	items, err := enumerate(ctx, dir, "nomatch", time.Minute)
-	c.Assert(err, check.Equals, context.Canceled)
-	c.Check(items, check.IsNil)
+	s.Require().ErrorIs(err, context.Canceled)
+	s.Nil(items)
 }
 
 // The same for a prefix that DOES match: cancellation wins over the items, so a
@@ -1136,20 +1143,20 @@ func (s *FileEnumerationSuite) TestEnumerateCancelledWithNoMatchesReportsCancell
 // walker's send-side ctx.Done() check already aborted the walk. It is here to pin
 // that behaviour, not as coverage for the two checks added alongside it -- the
 // test above is the one that fails without them.
-func (s *FileEnumerationSuite) TestEnumerateCancelledDoesNotReturnPartialResults(c *check.C) {
+func (s *FileEnumerationSuite) TestEnumerateCancelledDoesNotReturnPartialResults() {
 	dir := s.tempDirHelper.Dir()
 	for i := range enumerateChanBuffer * 2 {
-		createTempFile(dir, fmt.Sprintf("file-%d", i), "hello world", c)
+		createTempFile(dir, fmt.Sprintf("file-%d", i), "hello world", s.T())
 	}
 
-	defer leaktest.Check(c)()
+	defer leaktest.Check(s.T())()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
 	items, err := enumerate(ctx, dir, "", time.Minute)
-	c.Assert(err, check.Equals, context.Canceled)
-	c.Check(items, check.IsNil)
+	s.Require().ErrorIs(err, context.Canceled)
+	s.Nil(items)
 }
 
 // A context that ended is the caller's own doing in BOTH its forms, so neither is
@@ -1159,9 +1166,9 @@ func (s *FileEnumerationSuite) TestEnumerateCancelledDoesNotReturnPartialResults
 // and Canceled for a cancel context. Guarding the log on Canceled alone left
 // every timed-out listing reporting a fault, which is the noise this suppression
 // exists to avoid.
-func (s *FileEnumerationSuite) TestEnumerateDoesNotLogAnEndedContextAsAFault(c *check.C) {
+func (s *FileEnumerationSuite) TestEnumerateDoesNotLogAnEndedContextAsAFault() {
 	dir := s.tempDirHelper.Dir()
-	createTempFile(dir, "PACKAGES", "some data", c)
+	createTempFile(dir, "PACKAGES", "some data", s.T())
 	server := &StorageServer{dir: dir, fileIO: &defaultFileIO{}, walkTimeout: time.Minute}
 
 	deadlined, cancelDeadline := context.WithTimeout(context.Background(), time.Nanosecond)
@@ -1179,42 +1186,46 @@ func (s *FileEnumerationSuite) TestEnumerateDoesNotLogAnEndedContextAsAFault(c *
 	} {
 		logs := countLogRecords(func() {
 			_, err := server.Enumerate(tc.ctx)
-			c.Check(err, check.Equals, tc.want, check.Commentf("%s", tc.desc))
+			s.ErrorIs(err, tc.want, "%s", tc.desc)
 
 			_, err = server.EnumeratePrefix(tc.ctx, "PACK")
-			c.Check(err, check.Equals, tc.want, check.Commentf("%s", tc.desc))
+			s.ErrorIs(err, tc.want, "%s", tc.desc)
 		})
-		c.Check(logs, check.Equals, 0, check.Commentf("%s: logged an ended context as a storage fault", tc.desc))
+		s.Equal(0, logs, "%s: logged an ended context as a storage fault", tc.desc)
 	}
 
 	// A real failure is still logged. The walk timeout is not the caller's doing.
 	logs := countLogRecords(func() {
 		_, err := server.Enumerate(context.Background())
-		c.Check(err, check.IsNil)
+		s.NoError(err)
 
 		server.walkTimeout = time.Nanosecond
 		_, err = server.Enumerate(context.Background())
-		c.Check(err, check.Equals, walkTimeoutErr)
+		s.ErrorIs(err, walkTimeoutErr)
 	})
-	c.Check(logs, check.Equals, 1, check.Commentf("a walk timeout must still be reported"))
+	s.Equal(1, logs, "a walk timeout must still be reported")
 }
 
-var _ = check.Suite(&FileCopyMoveSuite{})
+func TestFileCopyMoveSuite(t *testing.T) {
+	suite.Run(t, &FileCopyMoveSuite{})
+}
 
 type FileCopyMoveSuite struct {
+	suite.Suite
+
 	tempDirHelper servertest.TempDirHelper
 }
 
-func (s *FileCopyMoveSuite) SetUpTest(c *check.C) {
+func (s *FileCopyMoveSuite) SetupTest() {
 	s.tempDirHelper = servertest.TempDirHelper{}
-	c.Assert(s.tempDirHelper.SetUp(), check.IsNil)
+	s.Require().Nil(s.tempDirHelper.SetUp())
 }
 
-func (s *FileCopyMoveSuite) TearDownTest(c *check.C) {
-	c.Assert(s.tempDirHelper.TearDown(), check.IsNil)
+func (s *FileCopyMoveSuite) TearDownTest() {
+	s.Require().Nil(s.tempDirHelper.TearDown())
 }
 
-func (s *FileCopyMoveSuite) TestCopyFail(c *check.C) {
+func (s *FileCopyMoveSuite) TestCopyFail() {
 	ctx := context.Background()
 	f := &FakeFileIOFile{
 		stat: &fakeFileStat{},
@@ -1231,21 +1242,21 @@ func (s *FileCopyMoveSuite) TestCopyFail(c *check.C) {
 		PutErr: errors.New("put error"),
 	}
 	err := serverSource.Copy(ctx, "dir", "address", serverDest)
-	c.Assert(err, check.ErrorMatches, "open error")
+	s.Require().EqualError(err, "open error")
 
 	fi.openErr = nil
 	err = serverSource.Copy(ctx, "dir", "address", serverDest)
-	c.Assert(err, check.ErrorMatches, "put error")
+	s.Require().EqualError(err, "put error")
 }
 
-func (s *FileCopyMoveSuite) TestCopyReal(c *check.C) {
+func (s *FileCopyMoveSuite) TestCopyReal() {
 	ctx := context.Background()
 
 	// Create both destination and source directories
 	dirSource, err := os.MkdirTemp(s.tempDirHelper.Dir(), "a")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	dirDest, err := os.MkdirTemp(s.tempDirHelper.Dir(), "b")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Associated a server with each directory (source and destination)
 	serverSource := &StorageServer{
@@ -1273,9 +1284,9 @@ func (s *FileCopyMoveSuite) TestCopyReal(c *check.C) {
 	}
 
 	// Create some files
-	createTempFile(serverSource.dir, "PACKAGES", "some data", c)
-	createTempFile(filepath.Join(serverSource.dir, "af"), "data.json", "{\"val\":\"test\"}", c)
-	createTempFile(filepath.Join(serverSource.dir, "af/test"), "data2.json", "{\"val\":\"test2\"}", c)
+	createTempFile(serverSource.dir, "PACKAGES", "some data", s.T())
+	createTempFile(filepath.Join(serverSource.dir, "af"), "data.json", "{\"val\":\"test\"}", s.T())
+	createTempFile(filepath.Join(serverSource.dir, "af/test"), "data2.json", "{\"val\":\"test2\"}", s.T())
 
 	// Create some chunked data
 	resolve := func(w io.Writer) (string, string, error) {
@@ -1285,26 +1296,26 @@ func (s *FileCopyMoveSuite) TestCopyReal(c *check.C) {
 	}
 	sz := uint64(len(servertest.TestDESC))
 	_, _, err = serverSource.PutChunked(ctx, resolve, "dir", "CHUNK", sz)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 	_, _, err = serverSource.PutChunked(ctx, resolve, "", "CHUNK2", sz)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	// Successfully copy files
 	err = serverSource.Copy(ctx, "", "PACKAGES", serverDest)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = serverSource.Copy(ctx, "af", "data.json", serverDest)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = serverSource.Copy(ctx, "af/test", "data2.json", serverDest)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = serverSource.Copy(ctx, "dir", "CHUNK", serverDest)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = serverSource.Copy(ctx, "", "CHUNK2", serverDest)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Successfully enumerate files
 	en, err := serverDest.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{
 		{
 			Dir:     "",
 			Address: "CHUNK2",
@@ -1327,19 +1338,19 @@ func (s *FileCopyMoveSuite) TestCopyReal(c *check.C) {
 			Dir:     "af/test",
 			Address: "data2.json",
 		},
-	})
+	}, en)
 
 	// Read one chunk
 	f, _, _, _, _, err := serverDest.Get(ctx, "", "CHUNK2")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	b, err := io.ReadAll(f)
-	c.Assert(err, check.IsNil)
-	c.Assert(string(b), check.Equals, servertest.TestDESC)
+	s.Require().NoError(err)
+	s.Require().Equal(servertest.TestDESC, string(b))
 
 	// Files should still be on source
 	en, err = serverSource.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{
 		{
 			Dir:     "",
 			Address: "CHUNK2",
@@ -1362,10 +1373,10 @@ func (s *FileCopyMoveSuite) TestCopyReal(c *check.C) {
 			Dir:     "af/test",
 			Address: "data2.json",
 		},
-	})
+	}, en)
 }
 
-func (s *FileCopyMoveSuite) TestMoveFail(c *check.C) {
+func (s *FileCopyMoveSuite) TestMoveFail() {
 	ctx := context.Background()
 	f := &FakeFileIOFile{
 		contents: bytes.NewBufferString("test"),
@@ -1387,32 +1398,32 @@ func (s *FileCopyMoveSuite) TestMoveFail(c *check.C) {
 	// attempt to use `os.Rename` to move the file. Since the file doesn't exist,
 	// we fall back to copying, which errors when the file can't be opened
 	err := serverSource.Move(ctx, "dir", "address", serverDest)
-	c.Assert(err, check.ErrorMatches, "open error")
+	s.Require().EqualError(err, "open error")
 
 	// Next, we remove the open error, and fail on the `Put.
 	fi.openErr = nil
 	err = serverSource.Move(ctx, "dir", "address", serverDest)
-	c.Assert(err, check.ErrorMatches, "put error")
+	s.Require().EqualError(err, "put error")
 
 	// Now, we remove the put error, but fail on removing the file
 	serverDest.PutErr = nil
 	fi.remove = errors.New("remove error")
 	err = serverSource.Move(ctx, "dir", "address", serverDest)
-	c.Assert(err, check.ErrorMatches, "remove error")
+	s.Require().EqualError(err, "remove error")
 
 	// Now, we remove the put error, but fail on removing the file
 	fi.remove = nil
 	err = serverSource.Move(ctx, "dir", "address", serverDest)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *FileCopyMoveSuite) TestMoveReal(c *check.C) {
+func (s *FileCopyMoveSuite) TestMoveReal() {
 	ctx := context.Background()
 	// Create both destination and source directories
 	dirSource, err := os.MkdirTemp(s.tempDirHelper.Dir(), "a")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	dirDest, err := os.MkdirTemp(s.tempDirHelper.Dir(), "b")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Associated a server with each directory (source and destination)
 	serverSource := &StorageServer{
@@ -1440,9 +1451,9 @@ func (s *FileCopyMoveSuite) TestMoveReal(c *check.C) {
 	}
 
 	// Create some files
-	createTempFile(serverSource.dir, "PACKAGES", "some data", c)
-	createTempFile(filepath.Join(serverSource.dir, "af"), "data.json", "{\"val\":\"test\"}", c)
-	createTempFile(filepath.Join(serverSource.dir, "af/test"), "data2.json", "{\"val\":\"test2\"}", c)
+	createTempFile(serverSource.dir, "PACKAGES", "some data", s.T())
+	createTempFile(filepath.Join(serverSource.dir, "af"), "data.json", "{\"val\":\"test\"}", s.T())
+	createTempFile(filepath.Join(serverSource.dir, "af/test"), "data2.json", "{\"val\":\"test2\"}", s.T())
 
 	// Create some chunked data
 	resolve := func(w io.Writer) (string, string, error) {
@@ -1452,26 +1463,26 @@ func (s *FileCopyMoveSuite) TestMoveReal(c *check.C) {
 	}
 	sz := uint64(len(servertest.TestDESC))
 	_, _, err = serverSource.PutChunked(ctx, resolve, "dir", "CHUNK", sz)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 	_, _, err = serverSource.PutChunked(ctx, resolve, "", "CHUNK2", sz)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	// Successfully move files
 	err = serverSource.Move(ctx, "", "PACKAGES", serverDest)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = serverSource.Move(ctx, "af", "data.json", serverDest)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = serverSource.Move(ctx, "af/test", "data2.json", serverDest)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = serverSource.Move(ctx, "dir", "CHUNK", serverDest)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = serverSource.Move(ctx, "", "CHUNK2", serverDest)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Successfully enumerate files
 	en, err := serverDest.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{
 		{
 			Dir:     "",
 			Address: "CHUNK2",
@@ -1494,30 +1505,30 @@ func (s *FileCopyMoveSuite) TestMoveReal(c *check.C) {
 			Dir:     "af/test",
 			Address: "data2.json",
 		},
-	})
+	}, en)
 
 	// Read one chunk
 	f, _, _, _, _, err := serverDest.Get(ctx, "dir", "CHUNK")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	b, err := io.ReadAll(f)
-	c.Assert(err, check.IsNil)
-	c.Assert(string(b), check.Equals, servertest.TestDESC)
+	s.Require().NoError(err)
+	s.Require().Equal(servertest.TestDESC, string(b))
 
 	// Files should no longer be on source
 	en, err = serverSource.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{})
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{}, en)
 }
 
-func (s *FileCopyMoveSuite) TestLocate(c *check.C) {
+func (s *FileCopyMoveSuite) TestLocate() {
 	server := &StorageServer{
 		dir: "/some/test/dir",
 	}
-	c.Check(server.Locate("dir", "address"), check.Equals, "/some/test/dir/dir/address")
-	c.Check(server.Locate("", "address"), check.Equals, "/some/test/dir/address")
+	s.Equal("/some/test/dir/dir/address", server.Locate("dir", "address"))
+	s.Equal("/some/test/dir/address", server.Locate("", "address"))
 }
 
-func (s *FileStorageServerSuite) TestGetChunkedNoMetadata(c *check.C) {
+func (s *FileStorageServerSuite) TestGetChunkedNoMetadata() {
 	server := &StorageServer{
 		fileIO: &fakeFileIO{
 			open: &FakeFileIOFile{
@@ -1531,7 +1542,7 @@ func (s *FileStorageServerSuite) TestGetChunkedNoMetadata(c *check.C) {
 		},
 	}
 	_, _, _, _, ok, err := server.Get(context.Background(), "", "storageaddress")
-	c.Check(ok, check.Equals, false)
-	c.Check(err, check.ErrorMatches, "error reading chunked directory files for storageaddress: metadata not found for chunked asset")
-	c.Check(errors.Is(err, rsstorage.ErrNoChunkMetadata), check.Equals, true)
+	s.False(ok)
+	s.EqualError(err, "error reading chunked directory files for storageaddress: metadata not found for chunked asset")
+	s.True(errors.Is(err, rsstorage.ErrNoChunkMetadata))
 }

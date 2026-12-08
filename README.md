@@ -84,8 +84,11 @@ just test -v ./...
 # Test a single package subtree
 just test ./pkg/rslog/...
 
-# Run one gocheck suite in a package, verbose
-just test -v ./pkg/rsnotify/listeners/local/... -check.f=LocalNotifySuite
+# Run one test suite in a package, verbose
+just test -v ./pkg/rsnotify/listeners/local/... -run TestLocalNotifySuite
+
+# Run one test method in a suite, verbose
+just test -v ./pkg/rsnotify/listeners/local/... -run TestLocalNotifySuite -testify.m TestNewLocalListener
 ```
 
 ### Testing with Docker

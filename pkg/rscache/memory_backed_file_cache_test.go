@@ -8,19 +8,25 @@ import (
 	"encoding/gob"
 	"errors"
 	"io"
+	"testing"
 	"time"
 
 	"github.com/fortytw2/leaktest"
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rscache/test"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
-	"gopkg.in/check.v1"
 )
 
 type MemoryBackedFileCacheSuite struct {
+	suite.Suite
+
 	tempdirhelper test.TempDirHelper
 }
 
-var _ = check.Suite(&MemoryBackedFileCacheSuite{})
+func TestMemoryBackedFileCacheSuite(t *testing.T) {
+	suite.Run(t, &MemoryBackedFileCacheSuite{})
+}
 
 type FakeReadCloser struct {
 	io.Reader
@@ -51,12 +57,12 @@ func (f *FakeFileCache) Uncache(ctx context.Context, resolver ResolverSpec) erro
 	return nil
 }
 
-func (s *MemoryBackedFileCacheSuite) SetUpSuite(c *check.C) {
-	c.Assert(s.tempdirhelper.SetUp(), check.IsNil)
+func (s *MemoryBackedFileCacheSuite) SetupSuite() {
+	s.Require().Nil(s.tempdirhelper.SetUp())
 }
 
-func (s *MemoryBackedFileCacheSuite) TearDownSuite(c *check.C) {
-	c.Assert(s.tempdirhelper.TearDown(), check.IsNil)
+func (s *MemoryBackedFileCacheSuite) TearDownSuite() {
+	s.Require().Nil(s.tempdirhelper.TearDown())
 }
 
 func memCfg(fc FileCache, mc MemoryCache, maxMemoryPerObject int64) MemoryBackedFileCacheConfig {
@@ -67,8 +73,8 @@ func memCfg(fc FileCache, mc MemoryCache, maxMemoryPerObject int64) MemoryBacked
 	}
 }
 
-func (s *MemoryBackedFileCacheSuite) TestGetInMemory(c *check.C) {
-	defer leaktest.Check(c)
+func (s *MemoryBackedFileCacheSuite) TestGetInMemory() {
+	defer leaktest.Check(s.T())()
 
 	m := NewFakeMemoryCache(true)
 	st := &MemoryBackedFileCache{
@@ -86,12 +92,12 @@ func (s *MemoryBackedFileCacheSuite) TestGetInMemory(c *check.C) {
 	}
 
 	obj, err := st.GetObject(context.Background(), spec, &testItem{}).AsObject()
-	c.Assert(err, check.IsNil)
-	c.Check(obj.(*testItem), check.DeepEquals, &testItem{"one"})
+	s.Require().NoError(err)
+	s.Equal(&testItem{"one"}, obj.(*testItem))
 }
 
-func (s *MemoryBackedFileCacheSuite) TestGetDoesNotCacheErrors(c *check.C) {
-	defer leaktest.Check(c)
+func (s *MemoryBackedFileCacheSuite) TestGetDoesNotCacheErrors() {
+	defer leaktest.Check(s.T())()
 
 	m := NewFakeMemoryCache(true)
 	fc := &FakeFileCache{
@@ -112,15 +118,15 @@ func (s *MemoryBackedFileCacheSuite) TestGetDoesNotCacheErrors(c *check.C) {
 
 	// Call Get which should return the error
 	result := st.Get(context.Background(), spec)
-	c.Assert(result.Err, check.ErrorMatches, "some cache error")
+	s.Require().EqualError(result.Err, "some cache error")
 
 	// Verify the error result was NOT cached in memory
 	cached := m.Get("error-key")
-	c.Check(cached.IsNull(), check.Equals, true)
+	s.True(cached.IsNull())
 }
 
-func (s *MemoryBackedFileCacheSuite) TestGetCachesSuccessfulResults(c *check.C) {
-	defer leaktest.Check(c)
+func (s *MemoryBackedFileCacheSuite) TestGetCachesSuccessfulResults() {
+	defer leaktest.Check(s.T())()
 
 	m := NewFakeMemoryCache(true)
 	fc := &FakeFileCache{
@@ -142,23 +148,23 @@ func (s *MemoryBackedFileCacheSuite) TestGetCachesSuccessfulResults(c *check.C) 
 
 	// Call Get which should return successful result
 	result := st.Get(context.Background(), spec)
-	c.Assert(result.Err, check.IsNil)
+	s.Require().NoError(result.Err)
 
 	// Verify the successful result WAS cached in memory
 	cached := m.Get("success-key")
-	c.Check(cached.IsNull(), check.Equals, false)
-	c.Check(cached.ReturnedFrom, check.Equals, "memory")
+	s.False(cached.IsNull())
+	s.Equal("memory", cached.ReturnedFrom)
 }
 
-func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrs(c *check.C) {
-	defer leaktest.Check(c)
+func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrs() {
+	defer leaktest.Check(s.T())()
 
 	// In memory cache doesn't have the item we need
 	m := NewFakeMemoryCache(true)
 	err := m.Put("one", &CacheReturn{Value: &testItem{"one"}})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = m.Put("two", &CacheReturn{Err: errors.New("cache error")})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	st := &DummyMemoryBackedFileCache{
 		MC: m,
@@ -171,11 +177,11 @@ func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrs(c *check.C) {
 		},
 	}
 	_, err = st.GetObject(context.Background(), spec, &testItem{}).AsObject()
-	c.Assert(err, check.ErrorMatches, "cache error")
+	s.Require().EqualError(err, "cache error")
 }
 
-func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrsDecoding(c *check.C) {
-	defer leaktest.Check(c)
+func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrsDecoding() {
+	defer leaktest.Check(s.T())()
 
 	b := &FakeReadCloser{Reader: bytes.NewBufferString("dummy")}
 
@@ -196,11 +202,11 @@ func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrsDecoding(c *check.C) 
 		},
 	}
 	_, err = st.GetObject(context.Background(), spec, &testItem{}).AsObject()
-	c.Assert(err, check.ErrorMatches, "EOF")
+	s.Require().EqualError(err, "EOF")
 }
 
-func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrsDecodingRetryFails(c *check.C) {
-	defer leaktest.Check(c)
+func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrsDecodingRetryFails() {
+	defer leaktest.Check(s.T())()
 
 	r := func(spec ResolverSpec) (io.ReadCloser, int64) {
 		b := bytes.NewBufferString("dummy")
@@ -224,11 +230,11 @@ func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrsDecodingRetryFails(c 
 		},
 	}
 	_, err = st.GetObject(context.Background(), spec, &testItem{}).AsObject()
-	c.Assert(err, check.ErrorMatches, "unexpected EOF")
+	s.Require().EqualError(err, "unexpected EOF")
 }
 
-func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrsDecodingRetrySucceeds(c *check.C) {
-	defer leaktest.Check(c)
+func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrsDecodingRetrySucceeds() {
+	defer leaktest.Check(s.T())()
 
 	var attempts int
 
@@ -264,14 +270,14 @@ func (s *MemoryBackedFileCacheSuite) TestGetNotInMemoryErrsDecodingRetrySucceeds
 		},
 	}
 	obj, err := st.GetObject(context.Background(), spec, &testItem{}).AsObject()
-	c.Assert(err, check.IsNil)
-	c.Check(attempts, check.Equals, 2)
-	c.Check(obj.(*testItem), check.DeepEquals, &testItem{"one"})
+	s.Require().NoError(err)
+	s.Equal(2, attempts)
+	s.Equal(&testItem{"one"}, obj.(*testItem))
 }
 
-func (s *MemoryBackedFileCacheSuite) TestCheckInMemory(c *check.C) {
+func (s *MemoryBackedFileCacheSuite) TestCheckInMemory() {
 	ctx := context.Background()
-	defer leaktest.Check(c)
+	defer leaktest.Check(s.T())()
 
 	server := &rsstorage.DummyStorageServer{
 		GetOk: false,
@@ -289,25 +295,25 @@ func (s *MemoryBackedFileCacheSuite) TestCheckInMemory(c *check.C) {
 	}
 
 	ok, err := st.Check(ctx, spec)
-	c.Assert(err, check.IsNil)
-	c.Check(ok, check.Equals, false)
+	s.Require().NoError(err)
+	s.False(ok)
 
 	err = m.Put("one", &CacheReturn{Value: &testItem{"one"}, ReturnedFrom: "space"})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	cacheValue := m.Get("one")
 	obj, err := cacheValue.AsObject()
-	c.Assert(err, check.IsNil)
-	c.Check(obj.(*testItem), check.DeepEquals, &testItem{"one"})
-	c.Check(cacheValue.ReturnedFrom, check.Equals, "memory")
+	s.Require().NoError(err)
+	s.Equal(&testItem{"one"}, obj.(*testItem))
+	s.Equal("memory", cacheValue.ReturnedFrom)
 
 	ok, err = st.Check(ctx, spec)
-	c.Assert(err, check.IsNil)
-	c.Check(ok, check.Equals, true)
+	s.Require().NoError(err)
+	s.True(ok)
 
 	mbfcCacheValue := st.GetObject(context.Background(), spec, &testItem{})
 	obj, err = mbfcCacheValue.AsObject()
-	c.Assert(err, check.IsNil)
-	c.Check(obj.(*testItem), check.DeepEquals, &testItem{"one"})
-	c.Check(mbfcCacheValue.ReturnedFrom, check.Equals, "memory")
+	s.Require().NoError(err)
+	s.Equal(&testItem{"one"}, obj.(*testItem))
+	s.Equal("memory", mbfcCacheValue.ReturnedFrom)
 }

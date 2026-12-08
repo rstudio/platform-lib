@@ -5,11 +5,13 @@ package rselection
 import (
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+type LeaderSuite struct {
+	suite.Suite
+}
 
-type LeaderSuite struct{}
-
-var _ = check.Suite(&LeaderSuite{})
+func TestLeaderSuite(t *testing.T) {
+	suite.Run(t, &LeaderSuite{})
+}

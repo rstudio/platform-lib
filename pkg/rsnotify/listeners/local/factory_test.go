@@ -3,12 +3,18 @@ package local
 // Copyright (C) 2022 by RStudio, PBC.
 
 import (
-	"gopkg.in/check.v1"
+	"testing"
+
+	"github.com/stretchr/testify/suite"
 )
 
-type ListenerFactorySuite struct{}
+type ListenerFactorySuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&ListenerFactorySuite{})
+func TestListenerFactorySuite(t *testing.T) {
+	suite.Run(t, &ListenerFactorySuite{})
+}
 
 type fakeStore struct {
 	llf *ListenerProvider
@@ -18,13 +24,13 @@ func (f *fakeStore) GetLocalListenerFactory() *ListenerProvider {
 	return f.llf
 }
 
-func (s *ListenerFactorySuite) TestNewListener(c *check.C) {
+func (s *ListenerFactorySuite) TestNewListener() {
 	llf := NewListenerProvider(ListenerProviderArgs{})
 	cstore := &fakeStore{
 		llf: llf,
 	}
 	l := NewListenerFactory(cstore.GetLocalListenerFactory())
-	c.Check(l, check.DeepEquals, &ListenerFactory{
+	s.Equal(&ListenerFactory{
 		llf: llf,
-	})
+	}, l)
 }

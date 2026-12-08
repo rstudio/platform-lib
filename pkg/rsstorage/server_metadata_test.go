@@ -8,14 +8,19 @@ import (
 	"errors"
 	"io"
 	"os"
+	"testing"
 	"time"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-type MetadataServerSuite struct{}
+type MetadataServerSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&MetadataServerSuite{})
+func TestMetadataServerSuite(t *testing.T) {
+	suite.Run(t, &MetadataServerSuite{})
+}
 
 type cacheStore struct {
 	getErr error
@@ -70,7 +75,7 @@ func (s *cacheStore) CacheObjectMarkUse(cacheName, key string, accessTime time.T
 	return s.useErr
 }
 
-func (s *MetadataServerSuite) TestNew(c *check.C) {
+func (s *MetadataServerSuite) TestNew() {
 	parentServer := &DummyStorageServer{}
 	cstore := &cacheStore{}
 	server := NewMetadataStorageServer(MetadataStorageServerArgs{
@@ -78,14 +83,14 @@ func (s *MetadataServerSuite) TestNew(c *check.C) {
 		Server: parentServer,
 		Store:  cstore,
 	})
-	c.Check(server, check.DeepEquals, &MetadataStorageServer{
+	s.Equal(&MetadataStorageServer{
 		StorageServer: parentServer,
 		name:          "test",
 		store:         cstore,
-	})
+	}, server)
 }
 
-func (s *MetadataServerSuite) TestGetServerErr(c *check.C) {
+func (s *MetadataServerSuite) TestGetServerErr() {
 	parentServer := &DummyStorageServer{
 		GetErr: errors.New("get error"),
 	}
@@ -96,11 +101,11 @@ func (s *MetadataServerSuite) TestGetServerErr(c *check.C) {
 		name:          "test",
 	}
 	_, _, _, _, ok, err := server.Get(context.Background(), "testdir", "storageaddress")
-	c.Check(ok, check.Equals, false)
-	c.Check(err, check.ErrorMatches, "get error")
+	s.False(ok)
+	s.EqualError(err, "get error")
 }
 
-func (s *MetadataServerSuite) TestGetStoreErr(c *check.C) {
+func (s *MetadataServerSuite) TestGetStoreErr() {
 	parentServer := &DummyStorageServer{
 		GetOk: true,
 	}
@@ -113,11 +118,11 @@ func (s *MetadataServerSuite) TestGetStoreErr(c *check.C) {
 		name:          "test",
 	}
 	_, _, _, _, ok, err := server.Get(context.Background(), "testdir", "storageaddress")
-	c.Check(ok, check.Equals, false)
-	c.Check(err, check.ErrorMatches, "store get error")
+	s.False(ok)
+	s.EqualError(err, "store get error")
 }
 
-func (s *MetadataServerSuite) TestGetOk(c *check.C) {
+func (s *MetadataServerSuite) TestGetOk() {
 	f := &FakeFileIOFile{}
 	parentServer := &DummyStorageServer{
 		GetOk:     true,
@@ -130,13 +135,13 @@ func (s *MetadataServerSuite) TestGetOk(c *check.C) {
 		name:          "test",
 	}
 	r, _, _, _, ok, err := server.Get(context.Background(), "somedir", "storageaddress")
-	c.Check(r, check.DeepEquals, f)
-	c.Check(ok, check.Equals, true)
-	c.Check(err, check.IsNil)
-	c.Check(cstore.used, check.Equals, "somedir/storageaddress")
+	s.Equal(f, r)
+	s.True(ok)
+	s.NoError(err)
+	s.Equal("somedir/storageaddress", cstore.used)
 }
 
-func (s *MetadataServerSuite) TestPutServerErr(c *check.C) {
+func (s *MetadataServerSuite) TestPutServerErr() {
 	parentServer := &DummyStorageServer{
 		PutErr: errors.New("put error"),
 	}
@@ -150,10 +155,10 @@ func (s *MetadataServerSuite) TestPutServerErr(c *check.C) {
 		return "", "", nil
 	}
 	_, _, err := server.Put(context.Background(), resolve, "adir", "storageaddress")
-	c.Check(err, check.ErrorMatches, "put error")
+	s.EqualError(err, "put error")
 }
 
-func (s *MetadataServerSuite) TestPutStoreErr(c *check.C) {
+func (s *MetadataServerSuite) TestPutStoreErr() {
 	parentServer := &DummyStorageServer{}
 	cstore := &cacheStore{
 		getErr: errors.New("use error"),
@@ -167,10 +172,10 @@ func (s *MetadataServerSuite) TestPutStoreErr(c *check.C) {
 		return "", "", nil
 	}
 	_, _, err := server.Put(context.Background(), resolve, "adir", "storageaddress")
-	c.Check(err, check.ErrorMatches, "use error")
+	s.EqualError(err, "use error")
 }
 
-func (s *MetadataServerSuite) TestPutOk(c *check.C) {
+func (s *MetadataServerSuite) TestPutOk() {
 	parentServer := &DummyStorageServer{}
 	cstore := &cacheStore{}
 	server := &MetadataStorageServer{
@@ -182,6 +187,6 @@ func (s *MetadataServerSuite) TestPutOk(c *check.C) {
 		return "adir", "storageaddress", nil
 	}
 	_, _, err := server.Put(context.Background(), resolve, "", "")
-	c.Check(err, check.IsNil)
-	c.Check(cstore.got, check.Equals, "adir/storageaddress")
+	s.NoError(err)
+	s.Equal("adir/storageaddress", cstore.got)
 }

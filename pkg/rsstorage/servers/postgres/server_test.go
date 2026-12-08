@@ -15,7 +15,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/internal"
@@ -23,33 +24,35 @@ import (
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/types"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
 // This suite will be skipped when running tests with SQLite only. To test, use
-// the `make test-integration` target. To run these tests only, use
-// `MODULE=pkg/rsstorage just test-integration -v github.com/rstudio/platform-lib/pkg/rsstorage -check.f=PgCacheServerSuite`
+// `just test-integration`. To run these tests only, use
+// `just test-integration -v ./pkg/rsstorage/servers/postgres/... -run TestPgCacheServerSuite`
 type PgCacheServerSuite struct {
+	suite.Suite
+
 	pool *pgxpool.Pool
 }
 
-var _ = check.Suite(&PgCacheServerSuite{})
+func TestPgCacheServerSuite(t *testing.T) {
+	suite.Run(t, &PgCacheServerSuite{})
+}
 
-func (s *PgCacheServerSuite) SetUpSuite(c *check.C) {
+func (s *PgCacheServerSuite) SetupSuite() {
 	if testing.Short() {
-		c.Skip("skipping postgres cache server tests because -short was provided")
+		s.T().Skip("skipping postgres cache server tests because -short was provided")
 	}
 	rand.Seed(time.Now().UnixNano())
 }
 
-func (s *PgCacheServerSuite) SetUpTest(c *check.C) {
+func (s *PgCacheServerSuite) SetupTest() {
 	var err error
 	dbname := strings.ToLower(internal.RandomString(16)) // databases must be lower case
 	s.pool, err = EphemeralPostgresPool(dbname)
-	c.Assert(err, check.IsNil)
-	c.Assert(s.pool, check.NotNil)
+	s.Require().NoError(err)
+	s.Require().NotNil(s.pool)
 }
 
-func (s *PgCacheServerSuite) TestNew(c *check.C) {
+func (s *PgCacheServerSuite) TestNew() {
 	wn := &servertest.DummyWaiterNotifier{}
 	server := NewStorageServer(StorageServerArgs{
 		ChunkSize: 100 * 1024,
@@ -58,18 +61,18 @@ func (s *PgCacheServerSuite) TestNew(c *check.C) {
 		Class:     "test",
 		Pool:      s.pool,
 	})
-	c.Check(server.(*StorageServer).chunker, check.NotNil)
+	s.NotNil(server.(*StorageServer).chunker)
 	server.(*StorageServer).chunker = nil
-	c.Check(server, check.DeepEquals, &StorageServer{
+	s.Equal(&StorageServer{
 		pool:  s.pool,
 		class: "test",
-	})
+	}, server)
 
-	c.Assert(server.Dir(), check.Equals, "pg:test")
-	c.Assert(server.Type(), check.Equals, rsstorage.StorageTypePostgres)
+	s.Require().Equal("pg:test", server.Dir())
+	s.Require().Equal(rsstorage.StorageTypePostgres, server.Type())
 }
 
-func (s *PgCacheServerSuite) TestCheckOk(c *check.C) {
+func (s *PgCacheServerSuite) TestCheckOk() {
 	ctx := context.Background()
 	server := &StorageServer{
 		pool: s.pool,
@@ -81,17 +84,17 @@ func (s *PgCacheServerSuite) TestCheckOk(c *check.C) {
 
 	// First, cache something
 	_, _, err := server.Put(ctx, resolve, "dir", "cacheaddress")
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	// Next, get it
 	ok, chunked, sz, _, err := server.Check(ctx, "dir", "cacheaddress")
-	c.Check(err, check.IsNil)
-	c.Assert(chunked, check.IsNil)
-	c.Check(ok, check.Equals, true)
-	c.Check(sz, check.Equals, int64(14))
+	s.NoError(err)
+	s.Require().Nil(chunked)
+	s.True(ok)
+	s.Equal(int64(14), sz)
 }
 
-func (s *PgCacheServerSuite) TestCheckChunkedOk(c *check.C) {
+func (s *PgCacheServerSuite) TestCheckChunkedOk() {
 	ctx := context.Background()
 	server := &StorageServer{
 		pool: s.pool,
@@ -112,18 +115,18 @@ func (s *PgCacheServerSuite) TestCheckChunkedOk(c *check.C) {
 
 	// First, cache something
 	_, _, err := server.PutChunked(ctx, resolve, "dir", "cacheaddress", uint64(len(servertest.TestDESC)))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Next, get it
 	ok, chunked, sz, mod, err := server.Check(ctx, "dir", "cacheaddress")
-	c.Assert(err, check.IsNil)
-	c.Assert(chunked, check.NotNil)
-	c.Assert(ok, check.Equals, true)
-	c.Assert(sz, check.Equals, int64(1953))
-	c.Assert(mod.IsZero(), check.Equals, false)
+	s.Require().NoError(err)
+	s.Require().NotNil(chunked)
+	s.Require().True(ok)
+	s.Require().Equal(int64(1953), sz)
+	s.Require().False(mod.IsZero())
 }
 
-func (s *PgCacheServerSuite) TestGetOk(c *check.C) {
+func (s *PgCacheServerSuite) TestGetOk() {
 	ctx := context.Background()
 	server := &StorageServer{
 		pool: s.pool,
@@ -135,23 +138,23 @@ func (s *PgCacheServerSuite) TestGetOk(c *check.C) {
 
 	// First, cache something
 	_, _, err := server.Put(ctx, resolve, "dir", "cacheaddress")
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	// Next, get it
 	r, ch, sz, _, ok, err := server.Get(ctx, "dir", "cacheaddress")
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, true)
-	c.Assert(ch, check.IsNil)
-	c.Check(sz, check.Equals, int64(14))
+	s.NoError(err)
+	s.True(ok)
+	s.Require().Nil(ch)
+	s.Equal(int64(14), sz)
 
 	// Check contents
 	bs := bytes.NewBufferString("")
 	_, err = io.Copy(bs, r)
-	c.Assert(err, check.IsNil)
-	c.Check(bs.String(), check.Equals, "this is a test")
+	s.Require().NoError(err)
+	s.Equal("this is a test", bs.String())
 }
 
-func (s *PgCacheServerSuite) TestGetChunkedOk(c *check.C) {
+func (s *PgCacheServerSuite) TestGetChunkedOk() {
 	ctx := context.Background()
 	server := &StorageServer{
 		pool: s.pool,
@@ -172,35 +175,35 @@ func (s *PgCacheServerSuite) TestGetChunkedOk(c *check.C) {
 
 	// First, cache something
 	_, _, err := server.PutChunked(ctx, resolve, "dir", "cacheaddress", uint64(len(servertest.TestDESC)))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Next, get it
 	r, ch, sz, mod, ok, err := server.Get(ctx, "dir", "cacheaddress")
-	c.Assert(err, check.IsNil)
-	c.Assert(r, check.NotNil)
-	c.Assert(ok, check.Equals, true)
-	c.Assert(ch.ModTime.IsZero(), check.Equals, false)
+	s.Require().NoError(err)
+	s.Require().NotNil(r)
+	s.Require().True(ok)
+	s.Require().False(ch.ModTime.IsZero())
 	ch.ModTime = time.Time{}
-	c.Assert(ch, check.DeepEquals, &types.ChunksInfo{
+	s.Require().Equal(&types.ChunksInfo{
 		ChunkSize: 512,
 		FileSize:  1953,
 		NumChunks: 4,
 		Complete:  true,
-	})
-	c.Assert(sz, check.Equals, int64(1953))
-	c.Assert(mod.IsZero(), check.Equals, false)
+	}, ch)
+	s.Require().Equal(int64(1953), sz)
+	s.Require().False(mod.IsZero())
 
 	// Check contents
 	bs := bytes.NewBufferString("")
 	_, err = io.Copy(bs, r)
-	c.Assert(err, check.IsNil)
-	c.Assert(bs.String(), check.Equals, servertest.TestDESC)
+	s.Require().NoError(err)
+	s.Require().Equal(servertest.TestDESC, bs.String())
 
 	// Close it
-	c.Assert(r.Close(), check.IsNil)
+	s.Require().Nil(r.Close())
 }
 
-func (s *PgCacheServerSuite) TestPutResolveErr(c *check.C) {
+func (s *PgCacheServerSuite) TestPutResolveErr() {
 	server := &StorageServer{
 		pool: s.pool,
 	}
@@ -208,10 +211,10 @@ func (s *PgCacheServerSuite) TestPutResolveErr(c *check.C) {
 		return "", "", errors.New("resolver error")
 	}
 	_, _, err := server.Put(context.Background(), resolve, "", "cacheaddress")
-	c.Check(err, check.ErrorMatches, "resolver error")
+	s.EqualError(err, "resolver error")
 }
 
-func (s *PgCacheServerSuite) TestPutResolveErrPreserved(c *check.C) {
+func (s *PgCacheServerSuite) TestPutResolveErrPreserved() {
 	server := &StorageServer{
 		pool: s.pool,
 	}
@@ -219,10 +222,10 @@ func (s *PgCacheServerSuite) TestPutResolveErrPreserved(c *check.C) {
 		return "", "", errors.New("resolver error")
 	}
 	_, _, err := server.Put(context.Background(), resolve, "", "cacheaddress")
-	c.Check(err, check.ErrorMatches, "resolver error")
+	s.EqualError(err, "resolver error")
 }
 
-func (s *PgCacheServerSuite) TestPutOk(c *check.C) {
+func (s *PgCacheServerSuite) TestPutOk() {
 	server := &StorageServer{
 		pool: s.pool,
 	}
@@ -233,12 +236,12 @@ func (s *PgCacheServerSuite) TestPutOk(c *check.C) {
 
 	// First, cache something
 	d, a, err := server.Put(context.Background(), resolve, "adir", "cacheaddress")
-	c.Check(err, check.IsNil)
-	c.Check(d, check.Equals, "adir")
-	c.Check(a, check.Equals, "cacheaddress")
+	s.NoError(err)
+	s.Equal("adir", d)
+	s.Equal("cacheaddress", a)
 }
 
-func (s *PgCacheServerSuite) TestPutDeferredAddressOk(c *check.C) {
+func (s *PgCacheServerSuite) TestPutDeferredAddressOk() {
 	server := &StorageServer{
 		pool: s.pool,
 	}
@@ -249,20 +252,20 @@ func (s *PgCacheServerSuite) TestPutDeferredAddressOk(c *check.C) {
 
 	// First, cache something
 	d, a, err := server.Put(context.Background(), resolve, "", "")
-	c.Check(err, check.IsNil)
-	c.Check(d, check.Equals, "dir")
-	c.Check(a, check.Equals, "address")
+	s.NoError(err)
+	s.Equal("dir", d)
+	s.Equal("address", a)
 }
 
-func (s *PgCacheServerSuite) TestRemoveNonExisting(c *check.C) {
+func (s *PgCacheServerSuite) TestRemoveNonExisting() {
 	server := &StorageServer{
 		pool: s.pool,
 	}
 	err := server.Remove(context.Background(), "", "cacheaddress")
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 }
 
-func (s *PgCacheServerSuite) TestRemoveOk(c *check.C) {
+func (s *PgCacheServerSuite) TestRemoveOk() {
 	server := &StorageServer{
 		pool: s.pool,
 	}
@@ -274,13 +277,13 @@ func (s *PgCacheServerSuite) TestRemoveOk(c *check.C) {
 
 	// First, cache something
 	_, _, err := server.Put(context.Background(), resolve, "", "cacheaddress")
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	err = server.Remove(context.Background(), "", "cacheaddress")
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 }
 
-func (s *PgCacheServerSuite) TestRemoveChunkedOk(c *check.C) {
+func (s *PgCacheServerSuite) TestRemoveChunkedOk() {
 	ctx := context.Background()
 	server := &StorageServer{
 		pool: s.pool,
@@ -301,26 +304,26 @@ func (s *PgCacheServerSuite) TestRemoveChunkedOk(c *check.C) {
 
 	// First, cache something
 	_, _, err := server.PutChunked(ctx, resolve, "some", "cacheaddress", uint64(len(servertest.TestDESC)))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Item should be here
 	ok, chunked, sz, mod, err := server.Check(ctx, "some", "cacheaddress")
-	c.Assert(err, check.IsNil)
-	c.Assert(ok, check.Equals, true)
-	c.Assert(chunked, check.NotNil)
-	c.Assert(sz, check.Equals, int64(1953))
-	c.Assert(mod.IsZero(), check.Equals, false)
+	s.Require().NoError(err)
+	s.Require().True(ok)
+	s.Require().NotNil(chunked)
+	s.Require().Equal(int64(1953), sz)
+	s.Require().False(mod.IsZero())
 
 	err = server.Remove(ctx, "some", "cacheaddress")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Item should be gone
 	ok, _, _, _, err = server.Check(ctx, "some", "cacheaddress")
-	c.Assert(err, check.IsNil)
-	c.Assert(ok, check.Equals, false)
+	s.Require().NoError(err)
+	s.Require().False(ok)
 }
 
-func put(server *StorageServer, dir, address string, c *check.C) {
+func put(server *StorageServer, dir, address string, t *testing.T) {
 	resolve := func(w io.Writer) (string, string, error) {
 		_, err := w.Write([]byte("this is a test"))
 		return "", "", err
@@ -328,10 +331,10 @@ func put(server *StorageServer, dir, address string, c *check.C) {
 
 	// Cache the item
 	_, _, err := server.Put(context.Background(), resolve, dir, address)
-	c.Check(err, check.IsNil)
+	assert.NoError(t, err)
 }
 
-func (s *PgCacheServerSuite) TestEnumerate(c *check.C) {
+func (s *PgCacheServerSuite) TestEnumerate() {
 	ctx := context.Background()
 	server := &StorageServer{
 		pool:  s.pool,
@@ -348,12 +351,12 @@ func (s *PgCacheServerSuite) TestEnumerate(c *check.C) {
 	}
 
 	// First, cache some things
-	put(server, "", "cacheaddress", c)
-	put(server, "ad1", "cacheaddress2", c)
-	put(server, "ad1", "cacheaddress3", c)
-	put(server, "ad2", "cacheaddress4", c)
-	put(server, "ad2/3", "cacheaddress5", c)
-	put(server, "ad3/4", "cacheaddress6", c)
+	put(server, "", "cacheaddress", s.T())
+	put(server, "ad1", "cacheaddress2", s.T())
+	put(server, "ad1", "cacheaddress3", s.T())
+	put(server, "ad2", "cacheaddress4", s.T())
+	put(server, "ad2/3", "cacheaddress5", s.T())
+	put(server, "ad3/4", "cacheaddress6", s.T())
 
 	// Create some chunked data
 	resolve := func(w io.Writer) (string, string, error) {
@@ -364,14 +367,14 @@ func (s *PgCacheServerSuite) TestEnumerate(c *check.C) {
 
 	sz := uint64(len(servertest.TestDESC))
 	_, _, err := server.PutChunked(ctx, resolve, "dir", "DESCRIPTION", sz)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	_, _, err = server.PutChunked(ctx, resolve, "", "DESCRIPTION2", sz)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	en, err := server.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{
 		{
 			Dir:     "",
 			Address: "DESCRIPTION2",
@@ -406,10 +409,10 @@ func (s *PgCacheServerSuite) TestEnumerate(c *check.C) {
 			Dir:     "",
 			Address: "cacheaddress",
 		},
-	})
+	}, en)
 }
 
-func (s *PgCacheServerSuite) TestCopy(c *check.C) {
+func (s *PgCacheServerSuite) TestCopy() {
 	ctx := context.Background()
 	sourceServer := &StorageServer{
 		pool:  s.pool,
@@ -443,31 +446,32 @@ func (s *PgCacheServerSuite) TestCopy(c *check.C) {
 	}
 	szPut := uint64(len(servertest.TestDESC))
 	_, _, err := sourceServer.PutChunked(ctx, resolve, "dir", "CHUNKED", szPut)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 	_, _, err = sourceServer.PutChunked(ctx, resolve, "", "CHUNKED2", szPut)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
-	put(sourceServer, "ad2", "cacheaddress4", c)
-	put(sourceServer, "ad2/3", "cacheaddress5", c)
+	put(sourceServer, "ad2", "cacheaddress4", s.T())
+	put(sourceServer, "ad2/3", "cacheaddress5", s.T())
 
 	// Attempt to copy an item that does not exist
 	err = sourceServer.Copy(ctx, "", "no-exist", destServer)
-	c.Assert(err, check.ErrorMatches, "the PostgreSQL large object .* does not exist")
+	s.Require().Error(err)
+	s.Require().Regexp("^the PostgreSQL large object .* does not exist$", err.Error())
 
 	// Copy
 	err = sourceServer.Copy(ctx, "ad2", "cacheaddress4", destServer)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = sourceServer.Copy(ctx, "ad2/3", "cacheaddress5", destServer)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = sourceServer.Copy(ctx, "dir", "CHUNKED", destServer)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = sourceServer.Copy(ctx, "", "CHUNKED2", destServer)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Original items still exist
 	en, err := sourceServer.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{
 		{
 			Dir:     "",
 			Address: "CHUNKED2",
@@ -486,12 +490,12 @@ func (s *PgCacheServerSuite) TestCopy(c *check.C) {
 			Dir:     "ad2",
 			Address: "cacheaddress4",
 		},
-	})
+	}, en)
 
 	// New (copied) items exist
 	en, err = destServer.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{
 		{
 			Dir:     "",
 			Address: "CHUNKED2",
@@ -510,46 +514,46 @@ func (s *PgCacheServerSuite) TestCopy(c *check.C) {
 			Dir:     "ad2",
 			Address: "cacheaddress4",
 		},
-	})
+	}, en)
 
 	// Make sure we can get old item
 	r, _, sz, _, ok, err := sourceServer.Get(ctx, "ad2", "cacheaddress4")
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, true)
-	c.Check(sz, check.Equals, int64(14))
+	s.NoError(err)
+	s.True(ok)
+	s.Equal(int64(14), sz)
 	//
 	// Check contents
 	bs := bytes.NewBufferString("")
 	_, err = io.Copy(bs, r)
-	c.Assert(err, check.IsNil)
-	c.Check(bs.String(), check.Equals, "this is a test")
+	s.Require().NoError(err)
+	s.Equal("this is a test", bs.String())
 
 	// Make sure we can get new item
 	r, _, sz, _, ok, err = destServer.Get(ctx, "ad2", "cacheaddress4")
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, true)
-	c.Check(sz, check.Equals, int64(14))
+	s.NoError(err)
+	s.True(ok)
+	s.Equal(int64(14), sz)
 	//
 	// Check contents
 	bs = bytes.NewBufferString("")
 	_, err = io.Copy(bs, r)
-	c.Assert(err, check.IsNil)
-	c.Check(bs.String(), check.Equals, "this is a test")
+	s.Require().NoError(err)
+	s.Equal("this is a test", bs.String())
 
 	// Make sure we can get new chunked item
 	r, _, sz, _, ok, err = destServer.Get(ctx, "dir", "CHUNKED")
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, true)
-	c.Check(sz, check.Equals, int64(1953))
+	s.NoError(err)
+	s.True(ok)
+	s.Equal(int64(1953), sz)
 	//
 	// Check contents
 	bs = bytes.NewBufferString("")
 	_, err = io.Copy(bs, r)
-	c.Assert(err, check.IsNil)
-	c.Check(bs.String(), check.Equals, servertest.TestDESC)
+	s.Require().NoError(err)
+	s.Equal(servertest.TestDESC, bs.String())
 }
 
-func (s *PgCacheServerSuite) TestMove(c *check.C) {
+func (s *PgCacheServerSuite) TestMove() {
 	ctx := context.Background()
 	sourceServer := &StorageServer{
 		pool:  s.pool,
@@ -583,32 +587,32 @@ func (s *PgCacheServerSuite) TestMove(c *check.C) {
 	}
 	szPut := uint64(len(servertest.TestDESC))
 	_, _, err := sourceServer.PutChunked(ctx, resolve, "dir", "CHUNKED", szPut)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 	_, _, err = sourceServer.PutChunked(ctx, resolve, "", "CHUNKED2", szPut)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
-	put(sourceServer, "ad2", "cacheaddress4", c)
-	put(sourceServer, "ad2/3", "cacheaddress5", c)
+	put(sourceServer, "ad2", "cacheaddress4", s.T())
+	put(sourceServer, "ad2/3", "cacheaddress5", s.T())
 
 	// Copy
 	err = sourceServer.Move(ctx, "ad2", "cacheaddress4", destServer)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = sourceServer.Move(ctx, "ad2/3", "cacheaddress5", destServer)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = sourceServer.Move(ctx, "dir", "CHUNKED", destServer)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = sourceServer.Move(ctx, "", "CHUNKED2", destServer)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Original items no longer exist
 	en, err := sourceServer.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{})
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{}, en)
 
 	// New (copied) items exist
 	en, err = destServer.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []types.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]types.StoredItem{
 		{
 			Dir:     "",
 			Address: "CHUNKED2",
@@ -627,59 +631,59 @@ func (s *PgCacheServerSuite) TestMove(c *check.C) {
 			Dir:     "ad2",
 			Address: "cacheaddress4",
 		},
-	})
+	}, en)
 
 	// Make sure we cannot get old item
 	r, _, sz, _, ok, err := sourceServer.Get(ctx, "ad2", "cacheaddress4")
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, false)
-	c.Check(r, check.IsNil)
-	c.Check(sz, check.Equals, int64(0))
+	s.NoError(err)
+	s.False(ok)
+	s.Nil(r)
+	s.Equal(int64(0), sz)
 
 	// Make sure we cannot get old item
 	r, _, sz, _, ok, err = sourceServer.Get(ctx, "dir", "CHUNKED")
-	c.Check(sz, check.Equals, int64(0))
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, false)
-	c.Check(r, check.IsNil)
+	s.Equal(int64(0), sz)
+	s.NoError(err)
+	s.False(ok)
+	s.Nil(r)
 
 	// Make sure we can get new item
 	r, _, sz, _, ok, err = destServer.Get(ctx, "ad2", "cacheaddress4")
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, true)
-	c.Check(sz, check.Equals, int64(14))
+	s.NoError(err)
+	s.True(ok)
+	s.Equal(int64(14), sz)
 	//
 	// Check contents
 	bs := bytes.NewBufferString("")
 	_, err = io.Copy(bs, r)
-	c.Assert(err, check.IsNil)
-	c.Check(bs.String(), check.Equals, "this is a test")
+	s.Require().NoError(err)
+	s.Equal("this is a test", bs.String())
 
 	// Make sure we can get new chunked item
 	r, _, sz, _, ok, err = destServer.Get(ctx, "dir", "CHUNKED")
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, true)
-	c.Check(sz, check.Equals, int64(1953))
+	s.NoError(err)
+	s.True(ok)
+	s.Equal(int64(1953), sz)
 	//
 	// Check contents
 	bs = bytes.NewBufferString("")
 	_, err = io.Copy(bs, r)
-	c.Assert(err, check.IsNil)
-	c.Check(bs.String(), check.Equals, servertest.TestDESC)
+	s.Require().NoError(err)
+	s.Equal(servertest.TestDESC, bs.String())
 	//
 	// Close it
-	c.Assert(r.Close(), check.IsNil)
+	s.Require().Nil(r.Close())
 }
 
-func (s *PgCacheServerSuite) TestLocate(c *check.C) {
+func (s *PgCacheServerSuite) TestLocate() {
 	server := &StorageServer{
 		class: "storage-class",
 	}
-	c.Check(server.Locate("dir", "address"), check.Equals, "storage-class/dir/address")
-	c.Check(server.Locate("", "address"), check.Equals, "storage-class/address")
+	s.Equal("storage-class/dir/address", server.Locate("dir", "address"))
+	s.Equal("storage-class/address", server.Locate("", "address"))
 }
 
-func (s *PgCacheServerSuite) TestUsage(c *check.C) {
+func (s *PgCacheServerSuite) TestUsage() {
 	wn := &servertest.DummyWaiterNotifier{}
 	server := NewStorageServer(StorageServerArgs{
 		ChunkSize: 100 * 1024,
@@ -688,11 +692,11 @@ func (s *PgCacheServerSuite) TestUsage(c *check.C) {
 		Class:     "testclass",
 	})
 
-	c.Assert(server.Dir(), check.Equals, "pg:testclass")
-	c.Assert(server.Type(), check.Equals, rsstorage.StorageTypePostgres)
+	s.Require().Equal("pg:testclass", server.Dir())
+	s.Require().Equal(rsstorage.StorageTypePostgres, server.Type())
 	usage, err := server.CalculateUsage()
-	c.Assert(usage, check.DeepEquals, types.Usage{})
-	c.Assert(err, check.NotNil)
+	s.Require().Equal(types.Usage{}, usage)
+	s.Require().Error(err)
 }
 
 func create(dbname string) (err error) {

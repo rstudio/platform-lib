@@ -5,11 +5,13 @@ package listener
 import (
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-type ListenerSuite struct{}
+type ListenerSuite struct {
+	suite.Suite
+}
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
-var _ = check.Suite(&ListenerSuite{})
+func TestListenerSuite(t *testing.T) {
+	suite.Run(t, &ListenerSuite{})
+}

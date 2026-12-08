@@ -5,11 +5,13 @@ package types
 import (
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-type TypesSuite struct{}
+type TypesSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&TypesSuite{})
-
-func TestPackage(t *testing.T) { check.TestingT(t) }
+func TestTypesSuite(t *testing.T) {
+	suite.Run(t, &TypesSuite{})
+}

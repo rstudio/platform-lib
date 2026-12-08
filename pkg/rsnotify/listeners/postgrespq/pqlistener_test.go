@@ -10,12 +10,14 @@ import (
 	"github.com/fortytw2/leaktest"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
 )
 
 type PqNotifySuite struct {
+	suite.Suite
+
 	factory *testFactory
 	db      *sqlx.DB
 }
@@ -30,9 +32,9 @@ func (f *testFactory) IP() (string, error) {
 	return "", nil
 }
 
-var _ = check.Suite(&PqNotifySuite{})
-
-func TestPackage(t *testing.T) { check.TestingT(t) }
+func TestPqNotifySuite(t *testing.T) {
+	suite.Run(t, &PqNotifySuite{})
+}
 
 type testNotification struct {
 	listener.GenericNotification
@@ -44,31 +46,31 @@ type testNotificationAlt struct {
 	Val uint64
 }
 
-func (s *PqNotifySuite) notify(channel string, n interface{}, c *check.C) {
+func (s *PqNotifySuite) notify(channel string, n interface{}) {
 	err := Notify(channel, n, s.db)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *PqNotifySuite) notifyRaw(channel string, message string, c *check.C) {
+func (s *PqNotifySuite) notifyRaw(channel string, message string) {
 	err := NotifyRaw(channel, message, s.db)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *PqNotifySuite) SetUpSuite(c *check.C) {
+func (s *PqNotifySuite) SetupSuite() {
 	if testing.Short() {
-		c.Skip("skipping pq notification tests because -short was provided")
+		s.T().Skip("skipping pq notification tests because -short was provided")
 	}
 
 	s.factory = &testFactory{}
 
 	var err error
 	s.db, err = EphemeralPqConn("postgres")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *PqNotifySuite) TearDownSuite(c *check.C) {
+func (s *PqNotifySuite) TearDownSuite() {
 	if testing.Short() {
-		c.Skip("skipping pq notification tests because -short was provided")
+		s.T().Skip("skipping pq notification tests because -short was provided")
 	}
 
 	if s.db != nil {
@@ -76,24 +78,24 @@ func (s *PqNotifySuite) TearDownSuite(c *check.C) {
 	}
 }
 
-func (s *PqNotifySuite) TestNewPqListener(c *check.C) {
+func (s *PqNotifySuite) TestNewPqListener() {
 	matcher := listener.NewMatcher("NotifyType")
 	matcher.Register(2, &testNotification{})
-	chName := c.TestName()
+	chName := s.T().Name()
 	l := NewPqListener(PqListenerArgs{
 		Name:    chName,
 		Factory: s.factory,
 		Matcher: matcher,
 	})
-	c.Check(l, check.DeepEquals, &PqListener{
+	s.Equal(&PqListener{
 		name:    chName,
 		factory: s.factory,
 		matcher: matcher,
-	})
+	}, l)
 }
 
-func (s *PqNotifySuite) TestNotificationsNormal(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *PqNotifySuite) TestNotificationsNormal() {
+	defer leaktest.Check(s.T())()
 
 	matcher := listener.NewMatcher("NotifyType")
 	matcher.Register(2, &testNotification{})
@@ -104,7 +106,7 @@ func (s *PqNotifySuite) TestNotificationsNormal(c *check.C) {
 		Val:                 "test-notification",
 	}
 
-	chName := c.TestName()
+	chName := s.T().Name()
 	l := NewPqListener(PqListenerArgs{
 		Name:    chName,
 		Factory: s.factory,
@@ -113,7 +115,7 @@ func (s *PqNotifySuite) TestNotificationsNormal(c *check.C) {
 
 	// Listen for notifications
 	data, errs, err := l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	done := make(chan struct{})
 	count1 := 0
 	count2 := 0
@@ -124,10 +126,10 @@ func (s *PqNotifySuite) TestNotificationsNormal(c *check.C) {
 			case i := <-data:
 				switch m := i.(type) {
 				case *testNotification:
-					c.Assert(m.Val, check.Equals, "test-notification")
+					s.Require().Equal("test-notification", m.Val)
 					count1++
 				case *testNotificationAlt:
-					c.Assert(m.Val, check.Equals, uint64(999))
+					s.Require().Equal(uint64(999), m.Val)
 					count2++
 				}
 				if count1 == 2 && count2 == 1 {
@@ -137,33 +139,33 @@ func (s *PqNotifySuite) TestNotificationsNormal(c *check.C) {
 				}
 			case e := <-errs:
 				slog.Error("error received", "error", e)
-				c.FailNow()
+				s.T().FailNow()
 			}
 		}
 	}()
 
 	// Send some data across the main test channel.
-	s.notify(chName, &tn, c)
+	s.notify(chName, &tn)
 	// Send some data across a different channel. This should not be seen
 	s.notify("test-wrong-channel", &testNotification{
 		GenericNotification: listener.GenericNotification{NotifyType: 2},
 		Val:                 "different-test",
-	}, c)
+	})
 	// Send more data across the main test channel.
-	s.notify(chName, &tn, c)
+	s.notify(chName, &tn)
 	// Send data of an alternate type across the main test channel
 	s.notify(chName, &testNotificationAlt{
 		GenericNotification: listener.GenericNotification{NotifyType: 3},
 		Val:                 999,
-	}, c)
-	c.Assert(err, check.IsNil)
+	})
+	s.Require().NoError(err)
 
 	// Wait for test to complete
 	<-done
 
 	// Check IP
 	ip := l.IP()
-	c.Assert(ip, check.Matches, "")
+	s.Require().Equal("", ip)
 
 	// Clean up
 	l.Stop()
@@ -171,25 +173,25 @@ func (s *PqNotifySuite) TestNotificationsNormal(c *check.C) {
 	l.Stop()
 
 	// Attempt more notifications after stopping. These should not be received.
-	s.notify(chName, &tn, c)
-	c.Assert(err, check.IsNil)
-	s.notify(chName, &tn, c)
-	c.Assert(err, check.IsNil)
+	s.notify(chName, &tn)
+	s.Require().NoError(err)
+	s.notify(chName, &tn)
+	s.Require().NoError(err)
 
 	// Start again, and listen for more notifications
 	data, errs, err = l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	done = make(chan struct{})
 	go func() {
 		defer close(done)
 		for {
 			select {
 			case i := <-data:
-				c.Assert(i.(*testNotification).Val, check.Equals, "second-test")
+				s.Require().Equal("second-test", i.(*testNotification).Val)
 				return
 			case e := <-errs:
 				slog.Error("error received", "error", e)
-				c.FailNow()
+				s.T().FailNow()
 			}
 		}
 	}()
@@ -198,8 +200,8 @@ func (s *PqNotifySuite) TestNotificationsNormal(c *check.C) {
 	s.notify(chName, &testNotification{
 		GenericNotification: listener.GenericNotification{NotifyType: 2},
 		Val:                 "second-test",
-	}, c)
-	c.Assert(err, check.IsNil)
+	})
+	s.Require().NoError(err)
 
 	// Wait for test to complete
 	<-done
@@ -208,8 +210,8 @@ func (s *PqNotifySuite) TestNotificationsNormal(c *check.C) {
 	l.Stop()
 }
 
-func (s *PqNotifySuite) TestNotificationsErrors(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *PqNotifySuite) TestNotificationsErrors() {
+	defer leaktest.Check(s.T())()
 
 	matcher := listener.NewMatcher("NotifyType")
 	matcher.Register(2, &testNotification{})
@@ -236,7 +238,7 @@ func (s *PqNotifySuite) TestNotificationsErrors(c *check.C) {
 	// A notification with a valid type, but that fails unmarshalling to the expected type
 	tnBytesCannotUnmarshal := `{"NotifyType":2,"Val":{"is":"unexpected_object"}}`
 
-	chName := c.TestName()
+	chName := s.T().Name()
 	l := NewPqListener(PqListenerArgs{
 		Name:    chName,
 		Factory: s.factory,
@@ -245,7 +247,7 @@ func (s *PqNotifySuite) TestNotificationsErrors(c *check.C) {
 
 	// Listen for notifications
 	data, errs, err := l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	done := make(chan struct{})
 	counts := make(map[string]bool)
 	go func() {
@@ -254,7 +256,7 @@ func (s *PqNotifySuite) TestNotificationsErrors(c *check.C) {
 			select {
 			case <-data:
 				slog.Error("unexpected good data")
-				c.FailNow()
+				s.T().FailNow()
 			case e := <-errs:
 				errStr := e.Error()
 				switch {
@@ -277,11 +279,11 @@ func (s *PqNotifySuite) TestNotificationsErrors(c *check.C) {
 	}()
 
 	// Send data across the main test channel. All should err.
-	s.notifyRaw(chName, tnBytesInvalid, c)
-	s.notify(chName, &tnNoTypeField, c)
-	s.notifyRaw(chName, tnBytesInvalidTypeData, c)
-	s.notify(chName, &tnWrongType, c)
-	s.notifyRaw(chName, tnBytesCannotUnmarshal, c)
+	s.notifyRaw(chName, tnBytesInvalid)
+	s.notify(chName, &tnNoTypeField)
+	s.notifyRaw(chName, tnBytesInvalidTypeData)
+	s.notify(chName, &tnWrongType)
+	s.notifyRaw(chName, tnBytesCannotUnmarshal)
 
 	// Wait for test to complete
 	<-done
@@ -290,8 +292,8 @@ func (s *PqNotifySuite) TestNotificationsErrors(c *check.C) {
 	l.Stop()
 }
 
-func (s *PqNotifySuite) TestNotificationsBlock(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *PqNotifySuite) TestNotificationsBlock() {
+	defer leaktest.Check(s.T())()
 
 	matcher := listener.NewMatcher("NotifyType")
 	matcher.Register(3, &testNotification{})
@@ -301,7 +303,7 @@ func (s *PqNotifySuite) TestNotificationsBlock(c *check.C) {
 		Val:                 "test-notification",
 	}
 
-	chName := c.TestName()
+	chName := s.T().Name()
 	l := NewPqListener(PqListenerArgs{
 		Name:    chName,
 		Factory: s.factory,
@@ -310,7 +312,7 @@ func (s *PqNotifySuite) TestNotificationsBlock(c *check.C) {
 
 	// Listen for notifications
 	data, errs, err := l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	done := make(chan struct{})
 	count := 0
 	blocker := make(chan struct{})
@@ -322,14 +324,14 @@ func (s *PqNotifySuite) TestNotificationsBlock(c *check.C) {
 		for {
 			select {
 			case i := <-data:
-				c.Assert(i.(*testNotification).Val, check.Equals, "test-notification")
+				s.Require().Equal("test-notification", i.(*testNotification).Val)
 				count++
 				if count == 100 {
 					return
 				}
 			case e := <-errs:
 				slog.Error("error received", "error", e)
-				c.FailNow()
+				s.T().FailNow()
 			}
 		}
 	}()
@@ -337,12 +339,12 @@ func (s *PqNotifySuite) TestNotificationsBlock(c *check.C) {
 	// Send some data across the main test channel.
 	for i := 0; i < 100; i++ {
 		// Send some data across the main test channel.
-		s.notify(chName, &tn, c)
+		s.notify(chName, &tn)
 		// Send some data across a different channel. This should not be seen
 		s.notify("test-wrong-channel", &testNotification{
 			GenericNotification: listener.GenericNotification{NotifyType: 3},
 			Val:                 "different-test",
-		}, c)
+		})
 	}
 
 	// Block receiving any notifications until all have been sent

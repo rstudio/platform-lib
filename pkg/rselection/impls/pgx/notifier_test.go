@@ -8,45 +8,49 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rselection/electiontypes"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listeners/postgrespgx"
-	"gopkg.in/check.v1"
 )
 
 type NotifierSuite struct {
+	suite.Suite
+
 	pool *pgxpool.Pool
 }
 
-var _ = check.Suite(&NotifierSuite{})
+func TestNotifierSuite(t *testing.T) {
+	suite.Run(t, &NotifierSuite{})
+}
 
-func (s *NotifierSuite) SetUpSuite(c *check.C) {
+func (s *NotifierSuite) SetupSuite() {
 	if testing.Short() {
-		c.Skip("NotifierSuite only runs on Postgres")
+		s.T().Skip("NotifierSuite only runs on Postgres")
 	}
 
 	var err error
 	s.pool, err = EphemeralPgxPool("postgres")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *NotifierSuite) TearDownSuite(c *check.C) {
+func (s *NotifierSuite) TearDownSuite() {
 	if testing.Short() {
-		c.Skip("NotifierSuite only runs on Postgres")
+		s.T().Skip("NotifierSuite only runs on Postgres")
 	}
 
 	s.pool.Close()
 }
 
-func (s *NotifierSuite) TestSafeChannelName(c *check.C) {
-	c.Assert(safeChannelName("channel-name"), check.Equals, "channel-name")
-	c.Assert(safeChannelName("unsafe-and-very-long-channel-name-unsafe-and-very-long-channel-name"),
-		check.Equals, "711f3d7bab0f98a92ea06fc0e89ad479")
+func (s *NotifierSuite) TestSafeChannelName() {
+	s.Require().Equal("channel-name", safeChannelName("channel-name"))
+	s.Require().Equal("711f3d7bab0f98a92ea06fc0e89ad479", safeChannelName("unsafe-and-very-long-channel-name-unsafe-and-very-long-channel-name"))
 }
 
-func (s *NotifierSuite) TestNotify(c *check.C) {
+func (s *NotifierSuite) TestNotify() {
 	ctx := context.Background()
-	channel := c.TestName()
+	channel := s.T().Name()
 	notifier := &PgxPgNotifier{
 		pool: s.pool,
 	}
@@ -74,20 +78,20 @@ func (s *NotifierSuite) TestNotify(c *check.C) {
 	}
 
 	items, errs, err := plf.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	go func() {
 		b1, err := json.Marshal(ping1)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		b2, err := json.Marshal(ping2)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		notifier.Notify(ctx, "wrong-channel", b1)
 		notifier.Notify(ctx, channel, b2)
 	}()
 
 	select {
 	case err := <-errs:
-		c.Fatalf("error received: %s", err)
+		s.T().Fatalf("error received: %s", err)
 	case n := <-items:
-		c.Assert(n, check.DeepEquals, ping2)
+		s.Require().Equal(ping2, n)
 	}
 }

@@ -12,14 +12,12 @@ import (
 	"time"
 
 	"github.com/fortytw2/leaktest"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rscache/test"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/types"
 )
-
-func TestPackage(t *testing.T) { check.TestingT(t) }
 
 var errDup = errors.New("dup")
 
@@ -75,17 +73,21 @@ func (a *fakeRecurser) OptionallyRecurse(ctx context.Context, run func()) {
 }
 
 type FileCacheSuite struct {
+	suite.Suite
+
 	tempdirhelper test.TempDirHelper
 }
 
-var _ = check.Suite(&FileCacheSuite{})
-
-func (s *FileCacheSuite) SetUpSuite(c *check.C) {
-	c.Assert(s.tempdirhelper.SetUp(), check.IsNil)
+func TestFileCacheSuite(t *testing.T) {
+	suite.Run(t, &FileCacheSuite{})
 }
 
-func (s *FileCacheSuite) TearDownSuite(c *check.C) {
-	c.Assert(s.tempdirhelper.TearDown(), check.IsNil)
+func (s *FileCacheSuite) SetupSuite() {
+	s.Require().Nil(s.tempdirhelper.SetUp())
+}
+
+func (s *FileCacheSuite) TearDownSuite() {
+	s.Require().Nil(s.tempdirhelper.TearDown())
 }
 
 type worker struct {
@@ -97,23 +99,23 @@ func (w *worker) recurse(run func()) {
 	w.recursed = true
 }
 
-func (s *FileCacheSuite) TestNew(c *check.C) {
+func (s *FileCacheSuite) TestNew() {
 	q := &fakeQueue{}
 	server := &rsstorage.DummyStorageServer{}
 	r := &fakeRecurser{}
 	dup := &fakeDupMatcher{}
 	st := NewFileCache(fileCfg(q, dup, server, r, time.Second*30))
-	c.Check(st, check.DeepEquals, &fileCache{
+	s.Equal(&fileCache{
 		queue:            q,
 		duplicateMatcher: dup,
 		server:           server,
 		recurser:         r,
 		timeout:          time.Second * 30,
 		retry:            time.Millisecond * 200,
-	})
+	}, st)
 }
 
-func (s *FileCacheSuite) TestCheckMissing(c *check.C) {
+func (s *FileCacheSuite) TestCheckMissing() {
 	server := &rsstorage.DummyStorageServer{
 		GetOk: false,
 	}
@@ -124,13 +126,13 @@ func (s *FileCacheSuite) TestCheckMissing(c *check.C) {
 		},
 	}
 	ok, err := st.Check(context.Background(), spec)
-	c.Assert(err, check.IsNil)
-	c.Assert(ok, check.Equals, false)
+	s.Require().NoError(err)
+	s.Require().False(ok)
 }
 
-func (s *FileCacheSuite) TestCheckAlreadyCached(c *check.C) {
+func (s *FileCacheSuite) TestCheckAlreadyCached() {
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	now := time.Now()
 	server := &rsstorage.DummyStorageServer{
 		GetOk:      true,
@@ -145,13 +147,13 @@ func (s *FileCacheSuite) TestCheckAlreadyCached(c *check.C) {
 		},
 	}
 	ok, err := st.Check(context.Background(), spec)
-	c.Assert(err, check.IsNil)
-	c.Assert(ok, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().True(ok)
 }
 
-func (s *FileCacheSuite) TestCheckAlreadyCachedChunked(c *check.C) {
+func (s *FileCacheSuite) TestCheckAlreadyCachedChunked() {
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	now := time.Now()
 	server := &rsstorage.DummyStorageServer{
 		GetOk:      true,
@@ -169,13 +171,13 @@ func (s *FileCacheSuite) TestCheckAlreadyCachedChunked(c *check.C) {
 		},
 	}
 	ok, err := st.Check(context.Background(), spec)
-	c.Assert(err, check.IsNil)
-	c.Assert(ok, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().True(ok)
 }
 
-func (s *FileCacheSuite) TestCheckAlreadyCachedChunkedButIncomplete(c *check.C) {
+func (s *FileCacheSuite) TestCheckAlreadyCachedChunkedButIncomplete() {
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	now := time.Now()
 	server := &rsstorage.DummyStorageServer{
 		GetOk:      true,
@@ -193,13 +195,13 @@ func (s *FileCacheSuite) TestCheckAlreadyCachedChunkedButIncomplete(c *check.C) 
 		},
 	}
 	ok, err := st.Check(context.Background(), spec)
-	c.Assert(err, check.IsNil)
-	c.Assert(ok, check.Equals, false)
+	s.Require().NoError(err)
+	s.Require().False(ok)
 }
 
-func (s *FileCacheSuite) TestHeadAlreadyCached(c *check.C) {
+func (s *FileCacheSuite) TestHeadAlreadyCached() {
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	q := &fakeQueue{
 		// Ensure we don't push
 		PushError: errors.New("push error"),
@@ -219,16 +221,16 @@ func (s *FileCacheSuite) TestHeadAlreadyCached(c *check.C) {
 		},
 	}
 	sz, ts, err := st.Head(context.Background(), spec)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	// Nothing should have gone to the queue
-	c.Assert(q.AddParams, check.HasLen, 0)
-	c.Assert(sz, check.Equals, int64(64))
-	c.Assert(ts, test.TimeEquals, now)
+	s.Require().Len(q.AddParams, 0)
+	s.Require().Equal(int64(64), sz)
+	s.Require().Equal(now.Unix(), ts.Unix())
 }
 
-func (s *FileCacheSuite) TestHeadAlreadyCachedChunked(c *check.C) {
+func (s *FileCacheSuite) TestHeadAlreadyCachedChunked() {
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	q := &fakeQueue{
 		// Ensure we don't push
 		PushError: errors.New("push error"),
@@ -251,16 +253,16 @@ func (s *FileCacheSuite) TestHeadAlreadyCachedChunked(c *check.C) {
 		},
 	}
 	sz, ts, err := st.Head(context.Background(), spec)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	// Nothing should have gone to the queue
-	c.Assert(q.AddParams, check.HasLen, 0)
-	c.Assert(sz, check.Equals, int64(64))
-	c.Assert(ts, test.TimeEquals, now)
+	s.Require().Len(q.AddParams, 0)
+	s.Require().Equal(int64(64), sz)
+	s.Require().Equal(now.Unix(), ts.Unix())
 }
 
-func (s *FileCacheSuite) TestHeadAlreadyCachedChunkedButIncomplete(c *check.C) {
+func (s *FileCacheSuite) TestHeadAlreadyCachedChunkedButIncomplete() {
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	q := &fakeQueue{
 		// This will be thrown since we push the work to the queue when a
 		// chunked asset is incomplete.
@@ -284,10 +286,10 @@ func (s *FileCacheSuite) TestHeadAlreadyCachedChunkedButIncomplete(c *check.C) {
 		},
 	}
 	_, _, err = st.Head(context.Background(), spec)
-	c.Assert(err, check.ErrorMatches, "push error")
+	s.Require().EqualError(err, "push error")
 }
 
-func (s *FileCacheSuite) TestHeadResolvePushError(c *check.C) {
+func (s *FileCacheSuite) TestHeadResolvePushError() {
 	q := &fakeQueue{
 		PushError: errors.New("push error"),
 	}
@@ -300,10 +302,10 @@ func (s *FileCacheSuite) TestHeadResolvePushError(c *check.C) {
 		},
 	}
 	_, _, err := st.Head(context.Background(), spec)
-	c.Assert(err, check.ErrorMatches, "push error")
+	s.Require().EqualError(err, "push error")
 }
 
-func (s *FileCacheSuite) TestHeadResolvePollError(c *check.C) {
+func (s *FileCacheSuite) TestHeadResolvePollError() {
 	errCh := make(chan error)
 	q := &fakeQueue{
 		PollErrs: errCh,
@@ -321,16 +323,16 @@ func (s *FileCacheSuite) TestHeadResolvePollError(c *check.C) {
 		},
 	}
 	_, _, err := st.Head(context.Background(), spec)
-	c.Assert(err, check.ErrorMatches, "poll error")
+	s.Require().EqualError(err, "poll error")
 }
 
-func (s *FileCacheSuite) TestHeadResolveStillMissing(c *check.C) {
+func (s *FileCacheSuite) TestHeadResolveStillMissing() {
 	errCh := make(chan error)
 	q := &fakeQueue{
 		PollErrs: errCh,
 	}
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	server := &rsstorage.DummyStorageServer{
 		GetReader: f,
 	}
@@ -351,7 +353,7 @@ func (s *FileCacheSuite) TestHeadResolveStillMissing(c *check.C) {
 	testDone := make(chan struct{})
 	go func() {
 		_, _, err := st.Head(context.Background(), spec)
-		c.Assert(err, check.ErrorMatches, "error: FileCache reported address 'two' complete, but item was not found in cache")
+		s.Require().EqualError(err, "error: FileCache reported address 'two' complete, but item was not found in cache")
 		close(testDone)
 	}()
 
@@ -363,11 +365,11 @@ func (s *FileCacheSuite) TestHeadResolveStillMissing(c *check.C) {
 	<-testDone
 
 	// We should have timed out eventually, but after several attempts
-	c.Check(server.GetAttempts > 5, check.Equals, true)
+	s.True(server.GetAttempts > 5)
 }
 
-func (s *FileCacheSuite) TestHeadResolveSuccess(c *check.C) {
-	defer leaktest.Check(c)
+func (s *FileCacheSuite) TestHeadResolveSuccess() {
+	defer leaktest.Check(s.T())()
 
 	errCh := make(chan error)
 
@@ -390,9 +392,9 @@ func (s *FileCacheSuite) TestHeadResolveSuccess(c *check.C) {
 	testDone := make(chan struct{})
 	go func() {
 		sz, ts, err := st.Head(context.Background(), spec)
-		c.Assert(err, check.IsNil)
-		c.Assert(sz, check.Equals, int64(6))
-		c.Assert(ts, test.TimeEquals, now)
+		s.Require().NoError(err)
+		s.Require().Equal(int64(6), sz)
+		s.Require().Equal(now.Unix(), ts.Unix())
 		close(testDone)
 	}()
 
@@ -407,8 +409,8 @@ func (s *FileCacheSuite) TestHeadResolveSuccess(c *check.C) {
 	<-testDone
 }
 
-func (s *FileCacheSuite) TestHeadResolveOkDuplicateResolver(c *check.C) {
-	defer leaktest.Check(c)
+func (s *FileCacheSuite) TestHeadResolveOkDuplicateResolver() {
+	defer leaktest.Check(s.T())()
 
 	errCh := make(chan error)
 	q := &fakeQueue{
@@ -431,9 +433,9 @@ func (s *FileCacheSuite) TestHeadResolveOkDuplicateResolver(c *check.C) {
 	testDone := make(chan struct{})
 	go func() {
 		sz, ts, err := st.Head(context.Background(), spec)
-		c.Assert(err, check.IsNil)
-		c.Assert(sz, check.Equals, int64(6))
-		c.Assert(ts, test.TimeEquals, now)
+		s.Require().NoError(err)
+		s.Require().Equal(int64(6), sz)
+		s.Require().Equal(now.Unix(), ts.Unix())
 		close(testDone)
 	}()
 
@@ -448,8 +450,8 @@ func (s *FileCacheSuite) TestHeadResolveOkDuplicateResolver(c *check.C) {
 	<-testDone
 }
 
-func (s *FileCacheSuite) TestHeadResolveContextCancelled(c *check.C) {
-	defer leaktest.Check(c)
+func (s *FileCacheSuite) TestHeadResolveContextCancelled() {
+	defer leaktest.Check(s.T())()
 
 	errCh := make(chan error)
 	q := &fakeQueue{
@@ -468,12 +470,12 @@ func (s *FileCacheSuite) TestHeadResolveContextCancelled(c *check.C) {
 	cancel()
 
 	_, _, err := st.Head(ctx, spec)
-	c.Assert(err, check.ErrorMatches, "context canceled")
+	s.Require().EqualError(err, "context canceled")
 }
 
-func (s *FileCacheSuite) TestGetAlreadyCached(c *check.C) {
+func (s *FileCacheSuite) TestGetAlreadyCached() {
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	q := &fakeQueue{
 		// Ensure we don't push
 		PushError: errors.New("push error"),
@@ -490,18 +492,18 @@ func (s *FileCacheSuite) TestGetAlreadyCached(c *check.C) {
 		},
 	}
 	reader, err := st.Get(context.Background(), spec).AsReader()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	// Nothing should have gone to the queue
-	c.Assert(q.AddParams, check.HasLen, 0)
+	s.Require().Len(q.AddParams, 0)
 	defer reader.Close()
-	c.Check(reader, check.Equals, f)
+	s.Same(f, reader)
 }
 
-func (s *FileCacheSuite) TestGetAlreadyCachedChunked(c *check.C) {
-	defer leaktest.Check(c)
+func (s *FileCacheSuite) TestGetAlreadyCachedChunked() {
+	defer leaktest.Check(s.T())()
 
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	q := &fakeQueue{
 		// Ensure we don't push
 		PushError: errors.New("push error"),
@@ -524,16 +526,16 @@ func (s *FileCacheSuite) TestGetAlreadyCachedChunked(c *check.C) {
 		},
 	}
 	reader, err := st.Get(context.Background(), spec).AsReader()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	// Nothing should have gone to the queue
-	c.Assert(q.AddParams, check.HasLen, 0)
+	s.Require().Len(q.AddParams, 0)
 	defer reader.Close()
-	c.Check(reader, check.Equals, f)
+	s.Same(f, reader)
 }
 
-func (s *FileCacheSuite) TestGetAlreadyCachedChunkedButIncomplete(c *check.C) {
+func (s *FileCacheSuite) TestGetAlreadyCachedChunkedButIncomplete() {
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	q := &fakeQueue{
 		// This will be thrown since we push the work to the queue when a
 		// chunked asset is incomplete.
@@ -557,10 +559,10 @@ func (s *FileCacheSuite) TestGetAlreadyCachedChunkedButIncomplete(c *check.C) {
 		},
 	}
 	_, err = st.Get(context.Background(), spec).AsReader()
-	c.Assert(err, check.ErrorMatches, "push error")
+	s.Require().EqualError(err, "push error")
 }
 
-func (s *FileCacheSuite) TestGetResolvePushError(c *check.C) {
+func (s *FileCacheSuite) TestGetResolvePushError() {
 	q := &fakeQueue{
 		PushError: errors.New("push error"),
 	}
@@ -573,10 +575,10 @@ func (s *FileCacheSuite) TestGetResolvePushError(c *check.C) {
 		},
 	}
 	_, err := st.Get(context.Background(), spec).AsReader()
-	c.Assert(err, check.ErrorMatches, "push error")
+	s.Require().EqualError(err, "push error")
 }
 
-func (s *FileCacheSuite) TestGetResolvePollError(c *check.C) {
+func (s *FileCacheSuite) TestGetResolvePollError() {
 	errCh := make(chan error)
 	q := &fakeQueue{
 		PollErrs: errCh,
@@ -594,16 +596,16 @@ func (s *FileCacheSuite) TestGetResolvePollError(c *check.C) {
 		},
 	}
 	_, err := st.Get(context.Background(), spec).AsReader()
-	c.Assert(err, check.ErrorMatches, "poll error")
+	s.Require().EqualError(err, "poll error")
 }
 
-func (s *FileCacheSuite) TestGetResolveStillMissing(c *check.C) {
+func (s *FileCacheSuite) TestGetResolveStillMissing() {
 	errCh := make(chan error)
 	q := &fakeQueue{
 		PollErrs: errCh,
 	}
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	server := &rsstorage.DummyStorageServer{
 		GetReader: f,
 	}
@@ -624,7 +626,7 @@ func (s *FileCacheSuite) TestGetResolveStillMissing(c *check.C) {
 	testDone := make(chan struct{})
 	go func() {
 		_, err := st.Get(context.Background(), spec).AsReader()
-		c.Assert(err, check.ErrorMatches, "error: FileCache reported address 'two' complete, but item was not found in cache")
+		s.Require().EqualError(err, "error: FileCache reported address 'two' complete, but item was not found in cache")
 		close(testDone)
 	}()
 
@@ -636,12 +638,12 @@ func (s *FileCacheSuite) TestGetResolveStillMissing(c *check.C) {
 	<-testDone
 
 	// We should have timed out eventually, but after several attempts
-	c.Check(server.GetAttempts > 5, check.Equals, true)
+	s.True(server.GetAttempts > 5)
 }
 
-func (s *FileCacheSuite) TestGetResolveSuccess(c *check.C) {
+func (s *FileCacheSuite) TestGetResolveSuccess() {
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	errCh := make(chan error)
 
@@ -662,9 +664,9 @@ func (s *FileCacheSuite) TestGetResolveSuccess(c *check.C) {
 	testDone := make(chan struct{})
 	go func() {
 		reader, err := st.Get(context.Background(), spec).AsReader()
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		defer reader.Close()
-		c.Assert(reader, check.Equals, f)
+		s.Require().Same(f, reader)
 		close(testDone)
 	}()
 
@@ -679,14 +681,14 @@ func (s *FileCacheSuite) TestGetResolveSuccess(c *check.C) {
 	<-testDone
 }
 
-func (s *FileCacheSuite) TestGetResolveOkDuplicateResolver(c *check.C) {
+func (s *FileCacheSuite) TestGetResolveOkDuplicateResolver() {
 	errCh := make(chan error)
 	q := &fakeQueue{
 		PushError: errDup,
 		PollErrs:  errCh,
 	}
 	f, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	server := &rsstorage.DummyStorageServer{
 		GetReader: f,
 	}
@@ -701,9 +703,9 @@ func (s *FileCacheSuite) TestGetResolveOkDuplicateResolver(c *check.C) {
 	testDone := make(chan struct{})
 	go func() {
 		reader, err := st.Get(context.Background(), spec).AsReader()
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		defer reader.Close()
-		c.Assert(reader, check.Equals, f)
+		s.Require().Same(f, reader)
 		close(testDone)
 	}()
 
@@ -718,8 +720,8 @@ func (s *FileCacheSuite) TestGetResolveOkDuplicateResolver(c *check.C) {
 	<-testDone
 }
 
-func (s *FileCacheSuite) TestGetResolveContextCancelled(c *check.C) {
-	defer leaktest.Check(c)
+func (s *FileCacheSuite) TestGetResolveContextCancelled() {
+	defer leaktest.Check(s.T())()
 
 	errCh := make(chan error)
 	q := &fakeQueue{
@@ -738,10 +740,10 @@ func (s *FileCacheSuite) TestGetResolveContextCancelled(c *check.C) {
 	cancel()
 
 	_, err := st.Get(ctx, spec).AsReader()
-	c.Assert(err, check.ErrorMatches, "context canceled")
+	s.Require().EqualError(err, "context canceled")
 }
 
-func (s *FileCacheSuite) TestUncacheError(c *check.C) {
+func (s *FileCacheSuite) TestUncacheError() {
 	q := &fakeQueue{}
 	server := &rsstorage.DummyStorageServer{
 		RemoveErr: errors.New("remove error"),
@@ -755,10 +757,10 @@ func (s *FileCacheSuite) TestUncacheError(c *check.C) {
 	}
 
 	err := st.Uncache(context.Background(), spec)
-	c.Check(err, check.ErrorMatches, "remove error")
+	s.EqualError(err, "remove error")
 }
 
-func (s *FileCacheSuite) TestUncacheOk(c *check.C) {
+func (s *FileCacheSuite) TestUncacheOk() {
 	q := &fakeQueue{}
 	server := &rsstorage.DummyStorageServer{}
 	dup := &fakeDupMatcher{}
@@ -770,7 +772,7 @@ func (s *FileCacheSuite) TestUncacheOk(c *check.C) {
 	}
 
 	err := st.Uncache(context.Background(), spec)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
 type fakeGet struct {
@@ -789,17 +791,17 @@ func (f *fakeGet) get() bool {
 	return result
 }
 
-func (s *FileCacheSuite) TestRetryingGetInitialSuccess(c *check.C) {
+func (s *FileCacheSuite) TestRetryingGetInitialSuccess() {
 	st := &fileCache{
 		recurser:         &fakeRecurser{},
 		duplicateMatcher: &fakeDupMatcher{},
 	}
 	fakeGet := &fakeGet{result: true}
 	result := st.retryingGet(context.Background(), "", "", fakeGet.get)
-	c.Check(result, check.Equals, true)
+	s.True(result)
 }
 
-func (s *FileCacheSuite) TestRetryingGetTimeout(c *check.C) {
+func (s *FileCacheSuite) TestRetryingGetTimeout() {
 
 	st := &fileCache{
 		timeout:          10 * time.Millisecond,
@@ -810,11 +812,11 @@ func (s *FileCacheSuite) TestRetryingGetTimeout(c *check.C) {
 	}
 	fakeGet := &fakeGet{result: false}
 	result := st.retryingGet(context.Background(), "", "", fakeGet.get)
-	c.Check(result, check.Equals, false)
+	s.False(result)
 }
 
-func (s *FileCacheSuite) TestRetryingGetRetryOk(c *check.C) {
-	defer leaktest.Check(c)
+func (s *FileCacheSuite) TestRetryingGetRetryOk() {
+	defer leaktest.Check(s.T())()
 
 	server := &rsstorage.DummyStorageServer{}
 	st := &fileCache{
@@ -843,8 +845,8 @@ func (s *FileCacheSuite) TestRetryingGetRetryOk(c *check.C) {
 		return
 	}()
 	result := st.retryingGet(context.Background(), "", "", fakeGet.get)
-	c.Check(result, check.Equals, true)
+	s.True(result)
 
 	// We should have flushed the NFS cache exactly twice
-	c.Check(server.Flushed, check.Equals, 2)
+	s.Equal(2, server.Flushed)
 }

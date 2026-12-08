@@ -210,8 +210,7 @@ in-process queue in place of a real one.
 ## Testing helpers
 
 - The [test](test) package has `TempDirHelper`, which creates and removes
-  temporary directories, and `TimeEquals`, a gocheck checker that compares
-  times by whole seconds.
+  temporary directories.
 - `filetest.go` in this package has test doubles for code that uses the cache:
   `FakeMemoryCache` and `DummyMemoryBackedFileCache`.
 

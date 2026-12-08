@@ -7,17 +7,20 @@ import (
 	"testing"
 
 	"github.com/fortytw2/leaktest"
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rselection"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/broadcaster"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listeners/local"
-	"gopkg.in/check.v1"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+type LocalLeaderSuite struct {
+	suite.Suite
+}
 
-type LocalLeaderSuite struct{}
-
-var _ = check.Suite(&LocalLeaderSuite{})
+func TestLocalLeaderSuite(t *testing.T) {
+	suite.Run(t, &LocalLeaderSuite{})
+}
 
 type fakeTaskHandler struct {
 	verify chan chan bool
@@ -34,15 +37,15 @@ func (f *fakeTaskHandler) Verify() <-chan chan bool {
 	return f.verify
 }
 
-func (s *LocalLeaderSuite) TestLead(c *check.C) {
-	defer leaktest.Check(c)
+func (s *LocalLeaderSuite) TestLead() {
+	defer leaktest.Check(s.T())()
 
 	lf := local.NewListenerProvider(local.ListenerProviderArgs{})
-	l := lf.New(c.TestName())
+	l := lf.New(s.T().Name())
 	defer l.Stop()
 	awbStop := make(chan bool)
 	awb, err := broadcaster.NewNotificationBroadcaster(l, awbStop)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	defer func() {
 		awbStop <- true
 	}()
@@ -61,7 +64,7 @@ func (s *LocalLeaderSuite) TestLead(c *check.C) {
 	go func() {
 		defer close(done)
 		err := sl.Lead()
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 	}()
 
 	// Wait for verify channel to be ready
@@ -82,7 +85,7 @@ func (s *LocalLeaderSuite) TestLead(c *check.C) {
 	vCh := make(chan bool)
 	taskHandler.verify <- vCh
 	result := <-vCh
-	c.Assert(result, check.Equals, true)
+	s.Require().True(result)
 
 	close(stop)
 	<-done

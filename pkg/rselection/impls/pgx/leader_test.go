@@ -6,12 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
 	"github.com/fortytw2/leaktest"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rselection"
 	"github.com/rstudio/platform-lib/v4/pkg/rselection/electiontypes"
@@ -42,28 +43,30 @@ func (f FakePgNotifier) Notify(ctx context.Context, channel string, msgBytes []b
 	return f.notifyErr
 }
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
 type LeaderSuite struct {
+	suite.Suite
+
 	dbname string
 	pool   *pgxpool.Pool
 }
 
-var _ = check.Suite(&LeaderSuite{})
+func TestLeaderSuite(t *testing.T) {
+	suite.Run(t, &LeaderSuite{})
+}
 
-func (s *LeaderSuite) SetUpSuite(c *check.C) {
+func (s *LeaderSuite) SetupSuite() {
 	if testing.Short() {
-		c.Skip("LeaderSuite only runs on Postgres")
+		s.T().Skip("LeaderSuite only runs on Postgres")
 	}
 
 	var err error
 	s.pool, err = EphemeralPgxPool("postgres")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *LeaderSuite) TearDownSuite(c *check.C) {
+func (s *LeaderSuite) TearDownSuite() {
 	if testing.Short() {
-		c.Skip("LeaderSuite only runs on Postgres")
+		s.T().Skip("LeaderSuite only runs on Postgres")
 	}
 
 	s.pool.Close()
@@ -74,14 +77,22 @@ type fakeStore struct {
 	err   error
 }
 
+// nodesOf returns a copy of the leader's nodes map. The leader changes the map
+// from its own goroutines, so read it only under the leader's mutex.
+func nodesOf(leader *PgxLeader) map[string]*electiontypes.ClusterNode {
+	leader.mutex.RLock()
+	defer leader.mutex.RUnlock()
+	return maps.Clone(leader.nodes)
+}
+
 func (f *fakeStore) Nodes() (map[string]*electiontypes.ClusterNode, error) {
 	return f.nodes, f.err
 }
 
-func (s *LeaderSuite) TestLeaderLeadStartStopSelfAware(c *check.C) {
-	defer leaktest.Check(c)
+func (s *LeaderSuite) TestLeaderLeadStartStopSelfAware() {
+	defer leaktest.Check(s.T())()
 
-	channel := c.TestName()
+	channel := s.T().Name()
 
 	matcher := listener.NewMatcher("MessageType")
 	matcher.Register(electiontypes.ClusterMessageTypePingResponse, &electiontypes.ClusterPingResponse{})
@@ -99,7 +110,7 @@ func (s *LeaderSuite) TestLeaderLeadStartStopSelfAware(c *check.C) {
 	defer func() {
 		awbStop <- true
 	}()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	cstore := &fakeStore{
 		nodes: map[string]*electiontypes.ClusterNode{
 			"one": {
@@ -138,39 +149,39 @@ func (s *LeaderSuite) TestLeaderLeadStartStopSelfAware(c *check.C) {
 	}
 
 	// Check key
-	c.Assert(leader.Key(), check.Matches, "^leader_\\d+.\\d+.\\d+.\\d+$")
+	s.Require().Regexp("^leader_\\d+.\\d+.\\d+.\\d+$", leader.Key())
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		err = leader.Lead(context.Background())
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 	}()
 
 	// Should have sent one ping
 	<-waitCh
-	c.Assert(notifier.msgs, check.HasLen, 2)
+	s.Require().Len(notifier.messages(), 2)
 
 	// Should have pulled nodes from the store, and should have also added self.
-	c.Assert(leader.nodes, check.DeepEquals, map[string]*electiontypes.ClusterNode{
+	s.Require().Equal(map[string]*electiontypes.ClusterNode{
 		"one_192.168.50.10": cstore.nodes["one"],
 		"two_192.168.50.11": cstore.nodes["two"],
 		leader.Key(): {
 			Name: leader.address,
 			IP:   awb.IP(),
 		},
-	})
+	}, nodesOf(leader))
 
 	// Signal and wait for stop
 	leader.stop <- true
 	<-done
 }
 
-func (s *LeaderSuite) TestLeaderLeadInternal(c *check.C) {
-	defer leaktest.Check(c)
+func (s *LeaderSuite) TestLeaderLeadInternal() {
+	defer leaktest.Check(s.T())()
 	ctx := context.Background()
 
-	channel := c.TestName()
+	channel := s.T().Name()
 	// Use a real notifier to send the Ping Request notification.
 	realNotifier := &PgxPgNotifier{pool: s.pool}
 	// Use a fake notifier to record the Ping Response notification.
@@ -193,7 +204,7 @@ func (s *LeaderSuite) TestLeaderLeadInternal(c *check.C) {
 	defer plf.Stop()
 	awbStop := make(chan bool)
 	awb, err := broadcaster.NewNotificationBroadcaster(plf, awbStop)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	defer func() {
 		awbStop <- true
 	}()
@@ -242,15 +253,15 @@ func (s *LeaderSuite) TestLeaderLeadInternal(c *check.C) {
 	// Should preemptively send a ping
 	<-nWait
 	<-nWait
-	c.Assert(fakeNotifier.msgs, check.HasLen, 2)
-	c.Assert(leader.nodes, check.HasLen, 2)
+	s.Require().Len(fakeNotifier.messages(), 2)
+	s.Require().Len(nodesOf(leader), 2)
 
 	// Send a ping
 	pingTick <- time.Now()
 	<-nWait
 	<-nWait
-	c.Assert(fakeNotifier.msgs, check.HasLen, 4)
-	c.Assert(leader.nodes, check.HasLen, 2)
+	s.Require().Len(fakeNotifier.messages(), 4)
+	s.Require().Len(nodesOf(leader), 2)
 
 	// The leader now reconciles the in-memory map against the store on every
 	// sweep (via evaluateHealth), so seed the store with the node that should
@@ -262,7 +273,7 @@ func (s *LeaderSuite) TestLeaderLeadInternal(c *check.C) {
 
 	// Sweep
 	wait(loopCh, func() { sweepTick <- time.Now() })
-	c.Assert(leader.nodes, check.HasLen, 1)
+	s.Require().Len(nodesOf(leader), 1)
 
 	// Receive notification
 	ping := &electiontypes.ClusterPingResponse{
@@ -275,10 +286,10 @@ func (s *LeaderSuite) TestLeaderLeadInternal(c *check.C) {
 		IP: "192.168.50.11",
 	}
 	msgBytes, err := json.Marshal(ping)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	wait(pingCh, func() {
 		err = realNotifier.Notify(ctx, channel+"_leader", msgBytes)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 	})
 
 	// Send a nodes list request
@@ -291,17 +302,17 @@ func (s *LeaderSuite) TestLeaderLeadInternal(c *check.C) {
 		},
 	}
 	msgBytes, err = json.Marshal(nodesReq)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	go func() {
 		err = realNotifier.Notify(ctx, channel+"_leader", msgBytes)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 	}()
 	<-nWait
-	c.Assert(fakeNotifier.msgs, check.HasLen, 5)
+	s.Require().Len(fakeNotifier.messages(), 5)
 	// We're not guaranteed on the sort order of the nodes in the response, so simply
 	// check for the guid and length.
-	c.Assert(string(fakeNotifier.msgs[4].msg), check.Matches, ".+65db0d7d-8db1-4fa8-bc2a-58fad248507f.+")
-	c.Assert(len(fakeNotifier.msgs[4].msg), check.Equals, 247)
+	s.Require().Regexp("^.+65db0d7d-8db1-4fa8-bc2a-58fad248507f.+$", string(fakeNotifier.messages()[4].msg))
+	s.Require().Len(fakeNotifier.messages()[4].msg, 247)
 
 	// Verify health (store matches memory exactly -> healthy)
 	cstore.nodes = map[string]*electiontypes.ClusterNode{
@@ -310,25 +321,25 @@ func (s *LeaderSuite) TestLeaderLeadInternal(c *check.C) {
 	}
 	vCh := make(chan bool)
 	verifyCh <- vCh
-	c.Assert(<-vCh, check.Equals, true)
+	s.Require().True(<-vCh)
 
 	// Verify health (a node left the store -> pruned from memory, still healthy)
 	cstore.nodes = map[string]*electiontypes.ClusterNode{
 		"follower": {Name: "follower", IP: "192.168.50.11"},
 	}
 	verifyCh <- vCh
-	c.Assert(<-vCh, check.Equals, true)
-	c.Assert(leader.nodes, check.HasLen, 1)
+	s.Require().True(<-vCh)
+	s.Require().Len(nodesOf(leader), 1)
 
 	// Verify health (store has a node memory lacks -> unhealthy)
 	cstore.nodes["three"] = &electiontypes.ClusterNode{Name: "three", IP: "192.168.50.13"}
 	verifyCh <- vCh
-	c.Assert(<-vCh, check.Equals, false)
+	s.Require().False(<-vCh)
 
 	// Verify health (store throws error -> unhealthy)
 	cstore.err = errors.New("store error")
 	verifyCh <- vCh
-	c.Assert(<-vCh, check.Equals, false)
+	s.Require().False(<-vCh)
 	cstore.err = nil
 
 	// Stop
@@ -338,7 +349,7 @@ func (s *LeaderSuite) TestLeaderLeadInternal(c *check.C) {
 	<-done
 }
 
-func (s *LeaderSuite) TestPingNodes(c *check.C) {
+func (s *LeaderSuite) TestPingNodes() {
 	fakeNotifier := FakePgNotifier{}
 	leader := &PgxLeader{
 		address:    "leader",
@@ -349,20 +360,20 @@ func (s *LeaderSuite) TestPingNodes(c *check.C) {
 	ctx := context.Background()
 
 	leader.pingNodes(ctx)
-	c.Check(leader.unsuccessfulPing(), check.Equals, false)
+	s.False(leader.unsuccessfulPing())
 
 	fakeNotifier.notifyErr = errors.New("internet is down")
 	leader.notify = fakeNotifier
 
 	leader.pingNodes(ctx)
-	c.Check(leader.unsuccessfulPing(), check.Equals, true)
+	s.True(leader.unsuccessfulPing())
 }
 
-func (s *LeaderSuite) TestLeaderPingSelf(c *check.C) {
-	defer leaktest.Check(c)
+func (s *LeaderSuite) TestLeaderPingSelf() {
+	defer leaktest.Check(s.T())()
 	ctx := context.Background()
 
-	channel := c.TestName()
+	channel := s.T().Name()
 	// Use a real notifier to send the Ping Request notification.
 	realNotifier := &PgxPgNotifier{pool: s.pool}
 	// Use a fake notifier to record the Ping Response notification.
@@ -380,7 +391,7 @@ func (s *LeaderSuite) TestLeaderPingSelf(c *check.C) {
 	defer plf.Stop()
 	awbStop := make(chan bool)
 	awb, err := broadcaster.NewNotificationBroadcaster(plf, awbStop)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	defer func() {
 		awbStop <- true
 	}()
@@ -416,17 +427,17 @@ func (s *LeaderSuite) TestLeaderPingSelf(c *check.C) {
 			SrcAddr:     "leader",
 		},
 	})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	now := time.Now()
 	wait(pingCh, func() {
 		err = realNotifier.Notify(ctx, channel+"_leader", msgBytes)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 	})
-	c.Assert(len(leader.nodes), check.Equals, 1)
-	node, ok := leader.nodes["leader_192.168.5.11"]
-	c.Assert(ok, check.Equals, true)
-	c.Assert(node.Ping.After(now), check.Equals, true)
+	s.Require().Len(nodesOf(leader), 1)
+	node, ok := nodesOf(leader)["leader_192.168.5.11"]
+	s.Require().True(ok)
+	s.Require().True(node.Ping.After(now))
 
 	// Stop
 	close(stop)
@@ -435,11 +446,11 @@ func (s *LeaderSuite) TestLeaderPingSelf(c *check.C) {
 	<-done
 }
 
-func (s *LeaderSuite) TestLeaderDemotion(c *check.C) {
-	defer leaktest.Check(c)
+func (s *LeaderSuite) TestLeaderDemotion() {
+	defer leaktest.Check(s.T())()
 	ctx := context.Background()
 
-	channel := c.TestName()
+	channel := s.T().Name()
 	// Use a real notifier to send the Ping Request notification.
 	realNotifier := &PgxPgNotifier{pool: s.pool}
 	// Use a fake notifier to record the Ping Response notification.
@@ -457,7 +468,7 @@ func (s *LeaderSuite) TestLeaderDemotion(c *check.C) {
 	defer plf.Stop()
 	awbStop := make(chan bool)
 	awb, err := broadcaster.NewNotificationBroadcaster(plf, awbStop)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	defer func() {
 		awbStop <- true
 	}()
@@ -488,9 +499,9 @@ func (s *LeaderSuite) TestLeaderDemotion(c *check.C) {
 			DstAddr:     "leader",
 		},
 	})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = realNotifier.Notify(ctx, channel+"_leader", msgBytes)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Wait for exit. Should stop upon self-demotion
 	<-done

@@ -284,12 +284,14 @@ func (q *DatabaseQueue) PollAddress(ctx context.Context, address string) <-chan 
 				}
 			} else if isDone {
 				slog.Debug(fmt.Sprintf("Queue work with address %s completed", address))
-				close(errCh)
 				if ticked && q.metrics != nil {
 					// We detected this work was done after a ticker tick instead of in response
 					// to a work complete or chunk notification.
 					q.metrics.QueueNotificationMiss(q.name, address)
 				}
+				// Close errCh after the metric is recorded, so that a caller
+				// that waits on errCh sees the metric.
+				close(errCh)
 				return
 			}
 

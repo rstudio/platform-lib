@@ -12,18 +12,23 @@ import (
 
 	"github.com/fortytw2/leaktest"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rselection/electiontypes"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/broadcaster"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listeners/postgrespgx"
-	"gopkg.in/check.v1"
 )
 
 type FollowerSuite struct {
+	suite.Suite
+
 	pool *pgxpool.Pool
 }
 
-var _ = check.Suite(&FollowerSuite{})
+func TestFollowerSuite(t *testing.T) {
+	suite.Run(t, &FollowerSuite{})
+}
 
 type fakeBroadcaster struct {
 	l  <-chan listener.Notification
@@ -66,9 +71,9 @@ func generateKey(t time.Time) (key int) {
 func (q *fakeQueue) Push(ctx context.Context, w electiontypes.AssumeLeader) error {
 	key := generateKey(time.Now())
 	address := fmt.Sprintf("AssumeLeader-%d", key)
-	q.AddParams = append(q.AddParams, addParams{w, address})
 	q.Lock.Lock()
 	defer q.Lock.Unlock()
+	q.AddParams = append(q.AddParams, addParams{w, address})
 	if q.Received != nil {
 		q.Received <- true
 		q.Received = nil
@@ -76,19 +81,27 @@ func (q *fakeQueue) Push(ctx context.Context, w electiontypes.AssumeLeader) erro
 	return q.PushError
 }
 
-func (s *FollowerSuite) SetUpSuite(c *check.C) {
+// params returns a copy of AddParams. The follower calls Push from other
+// goroutines, so read AddParams only under the lock.
+func (q *fakeQueue) params() []addParams {
+	q.Lock.Lock()
+	defer q.Lock.Unlock()
+	return append([]addParams(nil), q.AddParams...)
+}
+
+func (s *FollowerSuite) SetupSuite() {
 	if testing.Short() {
-		c.Skip("FollowerSuite only runs on Postgres")
+		s.T().Skip("FollowerSuite only runs on Postgres")
 	}
 
 	var err error
 	s.pool, err = EphemeralPgxPool("postgres")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *FollowerSuite) TearDownSuite(c *check.C) {
+func (s *FollowerSuite) TearDownSuite() {
 	if testing.Short() {
-		c.Skip("FollowerSuite only runs on Postgres")
+		s.T().Skip("FollowerSuite only runs on Postgres")
 	}
 
 	s.pool.Close()
@@ -100,26 +113,37 @@ type notification struct {
 }
 
 type dummyNotifier struct {
-	msgs []notification
-	wait chan bool
+	mutex sync.Mutex
+	msgs  []notification
+	wait  chan bool
+}
+
+// messages returns a copy of msgs. The leader and follower call Notify from
+// other goroutines, so read msgs only under the mutex.
+func (d *dummyNotifier) messages() []notification {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	return append([]notification(nil), d.msgs...)
 }
 
 func (d *dummyNotifier) Notify(ctx context.Context, channel string, msgBytes []byte) error {
+	d.mutex.Lock()
 	d.msgs = append(d.msgs, notification{
 		ch:  channel,
 		msg: msgBytes,
 	})
+	d.mutex.Unlock()
 	if d.wait != nil {
 		d.wait <- true
 	}
 	return nil
 }
 
-func (s *FollowerSuite) TestFollowNotify(c *check.C) {
-	defer leaktest.Check(c)
+func (s *FollowerSuite) TestFollowNotify() {
+	defer leaktest.Check(s.T())()
 	ctx := context.Background()
 
-	channel := c.TestName()
+	channel := s.T().Name()
 	q := &fakeQueue{}
 	stop := make(chan bool)
 	// Use a real notifier to send the Ping Request notification.
@@ -141,12 +165,15 @@ func (s *FollowerSuite) TestFollowNotify(c *check.C) {
 	})
 	defer plf.Stop()
 	awb, err := broadcaster.NewNotificationBroadcaster(plf, stop)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
+	defer func() {
+		stop <- true
+	}()
 	follower := &PgxFollower{
 		queue:    q,
 		awb:      awb,
 		notify:   fakeNotifier,
-		chLeader: c.TestName() + "_leader",
+		chLeader: s.T().Name() + "_leader",
 		address:  "follower-a",
 		stop:     make(chan bool),
 		timeout:  time.Minute,
@@ -167,9 +194,9 @@ func (s *FollowerSuite) TestFollowNotify(c *check.C) {
 		},
 	}
 	msgBytes, err := json.Marshal(ping)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = realNotifier.Notify(ctx, channel+"_follower", msgBytes)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Wait for notification to be handled
 	<-chWait
@@ -180,16 +207,15 @@ func (s *FollowerSuite) TestFollowNotify(c *check.C) {
 
 	// Check for recorded ping response. The follower should have
 	// received a ping request and responded with a ping response.
-	c.Assert(fakeNotifier.msgs, check.HasLen, 1)
-	c.Assert(fakeNotifier.msgs[0].ch, check.Equals, channel+"_leader")
-	c.Assert(string(fakeNotifier.msgs[0].msg), check.Matches,
-		`{"GuidVal":".+","MessageType":250,"SrcAddr":"follower-a","DstAddr":"leader","IP":".+"}`)
+	s.Require().Len(fakeNotifier.messages(), 1)
+	s.Require().Equal(channel+"_leader", fakeNotifier.messages()[0].ch)
+	s.Require().Regexp(`^{"GuidVal":".+","MessageType":250,"SrcAddr":"follower-a","DstAddr":"leader","IP":".+"}$`, string(fakeNotifier.messages()[0].msg))
 }
 
-func (s *FollowerSuite) TestFollowPromote(c *check.C) {
-	defer leaktest.Check(c)
+func (s *FollowerSuite) TestFollowPromote() {
+	defer leaktest.Check(s.T())()
 
-	channel := c.TestName()
+	channel := s.T().Name()
 	q := &fakeQueue{}
 	stop := make(chan bool)
 	// Use a fake notifier to record the Ping Response notification.
@@ -206,12 +232,15 @@ func (s *FollowerSuite) TestFollowPromote(c *check.C) {
 	})
 	defer plf.Stop()
 	awb, err := broadcaster.NewNotificationBroadcaster(plf, stop)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
+	defer func() {
+		stop <- true
+	}()
 	follower := &PgxFollower{
 		queue:    q,
 		awb:      awb,
 		notify:   fakeNotifier,
-		chLeader: c.TestName() + "_leader",
+		chLeader: s.T().Name() + "_leader",
 		address:  "follower-a",
 		stop:     make(chan bool),
 		timeout:  time.Minute,
@@ -229,13 +258,13 @@ func (s *FollowerSuite) TestFollowPromote(c *check.C) {
 	follower.Promote()
 	<-done
 
-	c.Assert(result, check.Equals, FollowResultPromote)
+	s.Require().Equal(FollowResultPromote, result)
 }
 
-func (s *FollowerSuite) TestFollowRequestLeader(c *check.C) {
-	defer leaktest.Check(c)
+func (s *FollowerSuite) TestFollowRequestLeader() {
+	defer leaktest.Check(s.T())()
 
-	channel := c.TestName()
+	channel := s.T().Name()
 	received := make(chan bool)
 	defer close(received)
 	q := &fakeQueue{
@@ -252,11 +281,14 @@ func (s *FollowerSuite) TestFollowRequestLeader(c *check.C) {
 	})
 	defer plf.Stop()
 	awb, err := broadcaster.NewNotificationBroadcaster(plf, stop)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
+	defer func() {
+		stop <- true
+	}()
 	follower := &PgxFollower{
 		queue:    q,
 		awb:      awb,
-		chLeader: c.TestName() + "_leader",
+		chLeader: s.T().Name() + "_leader",
 		address:  "follower-a",
 		stop:     make(chan bool),
 		timeout:  time.Nanosecond,
@@ -277,15 +309,15 @@ func (s *FollowerSuite) TestFollowRequestLeader(c *check.C) {
 
 	// Check for recorded AssumeLeader work in the queue. There should be
 	// at least one, but likely more than one due to the short timeout.
-	c.Assert(len(q.AddParams) > 0, check.Equals, true)
-	c.Assert(q.AddParams[0].Address, check.Matches, "AssumeLeader-[0-5]")
-	c.Assert(q.AddParams[0].Item, check.DeepEquals, electiontypes.AssumeLeader{
+	s.Require().True(len(q.params()) > 0)
+	s.Require().Regexp("^AssumeLeader-[0-5]$", q.params()[0].Address)
+	s.Require().Equal(electiontypes.AssumeLeader{
 		SrcAddr: "follower-a",
-	})
+	}, q.params()[0].Item)
 }
 
-func (s *FollowerSuite) TestHandleNotify(c *check.C) {
-	defer leaktest.Check(c)
+func (s *FollowerSuite) TestHandleNotify() {
+	defer leaktest.Check(s.T())()
 
 	notifier := &dummyNotifier{
 		msgs: make([]notification, 0),
@@ -293,7 +325,7 @@ func (s *FollowerSuite) TestHandleNotify(c *check.C) {
 	awb := &fakeBroadcaster{ip: "192.168.5.11"}
 	follower := &PgxFollower{
 		notify:   notifier,
-		chLeader: c.TestName() + "_leader",
+		chLeader: s.T().Name() + "_leader",
 		address:  "follower-a",
 		awb:      awb,
 	}
@@ -305,13 +337,13 @@ func (s *FollowerSuite) TestHandleNotify(c *check.C) {
 			DstAddr:     "follower",
 		},
 	})
-	c.Assert(notifier.msgs, check.HasLen, 1)
-	c.Assert(notifier.msgs[0].ch, check.Equals, follower.chLeader)
-	c.Assert(string(notifier.msgs[0].msg), check.Matches, `{"GuidVal":".+","MessageType":250,"SrcAddr":"follower-a","DstAddr":"leader","IP":"192.168.5.11"}`)
+	s.Require().Len(notifier.messages(), 1)
+	s.Require().Equal(follower.chLeader, notifier.messages()[0].ch)
+	s.Require().Regexp(`^{"GuidVal":".+","MessageType":250,"SrcAddr":"follower-a","DstAddr":"leader","IP":"192.168.5.11"}$`, string(notifier.messages()[0].msg))
 }
 
-func (s *FollowerSuite) TestRequestLeader(c *check.C) {
-	defer leaktest.Check(c)
+func (s *FollowerSuite) TestRequestLeader() {
+	defer leaktest.Check(s.T())()
 
 	q := &fakeQueue{}
 	follower := &PgxFollower{
@@ -320,11 +352,11 @@ func (s *FollowerSuite) TestRequestLeader(c *check.C) {
 	}
 
 	follower.requestLeader(context.Background())
-	c.Assert(q.AddParams, check.HasLen, 1)
-	c.Assert(q.AddParams[0].Address, check.Matches, "AssumeLeader-[0-5]")
-	c.Assert(q.AddParams[0].Item, check.DeepEquals, electiontypes.AssumeLeader{
+	s.Require().Len(q.params(), 1)
+	s.Require().Regexp("^AssumeLeader-[0-5]$", q.params()[0].Address)
+	s.Require().Equal(electiontypes.AssumeLeader{
 		SrcAddr: "follower-a",
-	})
+	}, q.params()[0].Item)
 }
 
 func EphemeralPgxPool(dbname string) (*pgxpool.Pool, error) {

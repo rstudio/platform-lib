@@ -16,18 +16,20 @@ import (
 	"time"
 
 	"github.com/dgraph-io/ristretto"
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rscache"
 	"github.com/rstudio/platform-lib/v4/pkg/rscache/test"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/servers/file"
-	"gopkg.in/check.v1"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
 type MemoryCacheSuite struct {
+	suite.Suite
 }
 
-var _ = check.Suite(&MemoryCacheSuite{})
+func TestMemoryCacheSuite(t *testing.T) {
+	suite.Run(t, &MemoryCacheSuite{})
+}
 
 type testItem struct {
 	Name string
@@ -83,19 +85,23 @@ func pollingGet(address string, obj interface{}, m rscache.MemoryCache) (value *
 // we correctly cache items in memory when requested and also verifies that
 // limits are honored
 type MemoryCacheIntegrationSuite struct {
+	suite.Suite
+
 	tempdirhelper test.TempDirHelper
 }
 
 var UpdateGolden = flag.Bool("update", false, "update .golden files")
 
-var _ = check.Suite(&MemoryCacheIntegrationSuite{})
-
-func (s *MemoryCacheIntegrationSuite) SetUpSuite(c *check.C) {
-	c.Assert(s.tempdirhelper.SetUp(), check.IsNil)
+func TestMemoryCacheIntegrationSuite(t *testing.T) {
+	suite.Run(t, &MemoryCacheIntegrationSuite{})
 }
 
-func (s *MemoryCacheIntegrationSuite) TearDownSuite(c *check.C) {
-	c.Assert(s.tempdirhelper.TearDown(), check.IsNil)
+func (s *MemoryCacheIntegrationSuite) SetupSuite() {
+	s.Require().Nil(s.tempdirhelper.SetUp())
+}
+
+func (s *MemoryCacheIntegrationSuite) TearDownSuite() {
+	s.Require().Nil(s.tempdirhelper.TearDown())
 }
 
 // Freecache will only cache an item if it is <= 1024th the size
@@ -113,7 +119,7 @@ func (s *MemoryCacheIntegrationSuite) TearDownSuite(c *check.C) {
 // us to store data. This is equal to the key size + the value size +
 // ENTRY_HDR_SIZE, multiplied by 1024.
 
-func (s *MemoryCacheIntegrationSuite) TestInMemoryCaching(c *check.C) {
+func (s *MemoryCacheIntegrationSuite) TestInMemoryCaching() {
 
 	// Used to verify that we pull the correct item from the cache. This
 	// data is identical to the golden data in `testdata/person_01.gob`
@@ -160,49 +166,49 @@ func (s *MemoryCacheIntegrationSuite) TestInMemoryCaching(c *check.C) {
 		func() {
 			// Encode uncompressed
 			f, err := os.Create("testdata/person_01.gob")
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 			defer f.Close()
 			gobber := gob.NewEncoder(f)
 			err = gobber.Encode(&person)
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 
 			// Encode a gzipped version so we can test grabbing a compressed asset from the cache
 			f2, err := os.Create("testdata/person_01.gzip.gob")
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 			defer f2.Close()
 			gzipper := gzip.NewWriter(f2)
 			defer gzipper.Close()
 			gobber = gob.NewEncoder(gzipper)
 			err = gobber.Encode(&person)
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 		}()
 	}
 
 	// Prepare for the tests by copying the two gobs to the test temp dir.
 	func() {
 		src1, err := os.Open("testdata/person_01.gob")
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		defer src1.Close()
 		dst, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "person_01.gob"))
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		defer dst.Close()
 		_, err = io.Copy(dst, src1)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		src2, err := os.Open("testdata/person_01.gzip.gob")
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		defer src2.Close()
 		dst2, err := os.Create(filepath.Join(s.tempdirhelper.Dir(), "person_01.gzip.gob"))
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		defer dst2.Close()
 		_, err = io.Copy(dst2, src2)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 	}()
 
 	// Figure out the size of a cached item in memory. The byte size of the file
 	// is accurate since we're caching a []byte array in memory.
 	src := filepath.Join(s.tempdirhelper.Dir(), "person_01.gob")
 	fi, err := os.Stat(src)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	entrySize := fi.Size()
 
 	// Make additional links to the uncompressed asset. We started (above) with a file
@@ -212,7 +218,7 @@ func (s *MemoryCacheIntegrationSuite) TestInMemoryCaching(c *check.C) {
 	for i := 2; i <= numEntries; i++ {
 		dst := filepath.Join(s.tempdirhelper.Dir(), fmt.Sprintf("person_%02d.gob", i))
 		err := os.Link(src, dst)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 	}
 
 	// Create an in-memory cache that is just large enough to hold 64 entries
@@ -225,7 +231,7 @@ func (s *MemoryCacheIntegrationSuite) TestInMemoryCaching(c *check.C) {
 		// Enable metrics so we can test some things
 		Metrics: true,
 	})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	mc := rscache.NewMemoryCache(rscache.MemoryCacheConfig{TTL: time.Hour, Ristretto: rc})
 
 	// Also create an object cache that uses the in-memory cache
@@ -253,8 +259,8 @@ func (s *MemoryCacheIntegrationSuite) TestInMemoryCaching(c *check.C) {
 		},
 	}
 	gotPerson, err := mbfc.GetObject(context.Background(), spec, &testCachePerson{}).AsObject()
-	c.Assert(err, check.IsNil)
-	c.Assert(gotPerson, check.DeepEquals, &person)
+	s.Require().NoError(err)
+	s.Require().Equal(&person, gotPerson)
 	//
 	// Load compressed data from the cache
 	spec2 := rscache.ResolverSpec{
@@ -265,12 +271,12 @@ func (s *MemoryCacheIntegrationSuite) TestInMemoryCaching(c *check.C) {
 		},
 	}
 	gotPersonGzipped, err := mbfc.GetObject(context.Background(), spec2, &testCachePerson{}).AsObject()
-	c.Assert(err, check.IsNil)
-	c.Assert(gotPersonGzipped, check.DeepEquals, &person)
+	s.Require().NoError(err)
+	s.Require().Equal(&person, gotPersonGzipped)
 
 	// Since both retrievals above included `CacheInMemory: false`, there
 	// should be nothing cached in memory. Verify this.
-	c.Check(rc.Metrics.KeysAdded(), check.Equals, uint64(0))
+	s.Equal(uint64(0), rc.Metrics.KeysAdded())
 
 	gob.Register(testCachePerson{})
 
@@ -283,8 +289,8 @@ func (s *MemoryCacheIntegrationSuite) TestInMemoryCaching(c *check.C) {
 			},
 		}
 		gotPerson, err = mbfc.GetObject(context.Background(), spec, &testCachePerson{}).AsObject()
-		c.Assert(err, check.IsNil)
-		c.Assert(gotPerson, check.DeepEquals, &person)
+		s.Require().NoError(err)
+		s.Require().Equal(&person, gotPerson)
 	}
 
 	// Load the first 64 test items and cache them in memory. This
@@ -299,7 +305,7 @@ func (s *MemoryCacheIntegrationSuite) TestInMemoryCaching(c *check.C) {
 	// overrun the cache's MaxCost setting. This is also testing that rc (the ristretto cache) is not being copied unintentionally.
 	//   It should be the same object we pass in and it should be used by the cache.
 	total := rc.Metrics.KeysAdded()
-	c.Assert(total >= uint64(64), check.Equals, true)
+	s.Require().True(total >= uint64(64))
 
 	// Load additional items, overrunning the MaxCost setting.
 	for i := 65; i <= numEntries; i++ {
@@ -312,5 +318,5 @@ func (s *MemoryCacheIntegrationSuite) TestInMemoryCaching(c *check.C) {
 	time.Sleep(100 * time.Millisecond) // brief pause to allow ristretto to process work
 	mt := rc.Metrics
 	total = mt.SetsDropped() + mt.SetsRejected() + mt.KeysAdded()
-	c.Assert(total >= uint64(numEntries), check.Equals, true)
+	s.Require().True(total >= uint64(numEntries))
 }

@@ -5,27 +5,33 @@ package tasks
 import (
 	"context"
 	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/queue"
-	"gopkg.in/check.v1"
 )
 
 type SweeperSuite struct {
+	suite.Suite
+
 	store *QueueTestStore
 }
 
-var _ = check.Suite(&SweeperSuite{})
+func TestSweeperSuite(t *testing.T) {
+	suite.Run(t, &SweeperSuite{})
+}
 
-func (s *SweeperSuite) SetUpSuite(c *check.C) {
+func (s *SweeperSuite) SetupSuite() {
 	s.store = &QueueTestStore{}
 }
 
-func (s *SweeperSuite) SetUpTest(c *check.C) {
+func (s *SweeperSuite) SetupTest() {
 	s.store.err = nil
 	s.store.hasAddress = true
 }
 
-func (s *SweeperSuite) TestSweepOk(c *check.C) {
+func (s *SweeperSuite) TestSweepOk() {
 	cstore := &QueueTestStore{
 		permits: []queue.QueuePermit{
 			&fakePermit{
@@ -50,11 +56,11 @@ func (s *SweeperSuite) TestSweepOk(c *check.C) {
 	}
 
 	q.Run(context.Background())
-	c.Assert(cstore.permitsCalled, check.Equals, 1)
-	c.Assert(cstore.permitsDeleted, check.Equals, 2)
+	s.Require().Equal(1, cstore.permitsCalled)
+	s.Require().Equal(2, cstore.permitsDeleted)
 }
 
-func (s *SweeperSuite) TestSweepErrs(c *check.C) {
+func (s *SweeperSuite) TestSweepErrs() {
 	cstore := &QueueTestStore{
 		permitsErr: errors.New("cannot list permits"),
 	}
@@ -63,13 +69,13 @@ func (s *SweeperSuite) TestSweepErrs(c *check.C) {
 	}
 
 	q.Run(context.Background())
-	c.Assert(cstore.permitsCalled, check.Equals, 1)
+	s.Require().Equal(1, cstore.permitsCalled)
 }
 
 // TestSweepOkCommits establishes the baseline for the test below: a sweep that
 // deletes every expired permit without error completes with a nil error, which is
 // what a real store commits on.
-func (s *SweeperSuite) TestSweepOkCommits(c *check.C) {
+func (s *SweeperSuite) TestSweepOkCommits() {
 	cstore := &QueueTestStore{
 		permits: []queue.QueuePermit{
 			&fakePermit{permitId: 23},
@@ -82,9 +88,9 @@ func (s *SweeperSuite) TestSweepOkCommits(c *check.C) {
 	}
 
 	q.Run(context.Background())
-	c.Assert(cstore.permitsDeleted, check.Equals, 2)
-	c.Assert(cstore.completeCalled, check.Equals, 1)
-	c.Assert(cstore.completedWith, check.IsNil)
+	s.Require().Equal(2, cstore.permitsDeleted)
+	s.Require().Equal(1, cstore.completeCalled)
+	s.Require().Nil(cstore.completedWith)
 }
 
 // TestSweepDeleteErrRollsBack covers a failure part-way through the sweep.
@@ -101,7 +107,7 @@ func (s *SweeperSuite) TestSweepOkCommits(c *check.C) {
 // first failure, so no count can tell them apart. The only observable difference is
 // the error the transaction is completed with, which is what decides whether the
 // partial result is kept.
-func (s *SweeperSuite) TestSweepDeleteErrRollsBack(c *check.C) {
+func (s *SweeperSuite) TestSweepDeleteErrRollsBack() {
 	deleteErr := errors.New("cannot delete permit")
 	cstore := &QueueTestStore{
 		permits: []queue.QueuePermit{
@@ -117,7 +123,6 @@ func (s *SweeperSuite) TestSweepDeleteErrRollsBack(c *check.C) {
 
 	q.Run(context.Background())
 
-	c.Assert(cstore.completeCalled, check.Equals, 1)
-	c.Assert(cstore.completedWith, check.Equals, deleteErr,
-		check.Commentf("a failed permit delete must roll the sweep back, not commit it"))
+	s.Require().Equal(1, cstore.completeCalled)
+	s.Require().Equal(deleteErr, cstore.completedWith, "a failed permit delete must roll the sweep back, not commit it")
 }

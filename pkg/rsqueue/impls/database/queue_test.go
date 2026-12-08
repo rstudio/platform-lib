@@ -6,36 +6,40 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/fortytw2/leaktest"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/broadcaster"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listeners/local"
 	agenttypes "github.com/rstudio/platform-lib/v4/pkg/rsqueue/agent/types"
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/permit"
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/queue"
-	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/utils"
-	"gopkg.in/check.v1"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
 type QueueSuite struct {
+	suite.Suite
+
 	store *QueueTestStore
 }
 
-var _ = check.Suite(&QueueSuite{})
+func TestQueueSuite(t *testing.T) {
+	suite.Run(t, &QueueSuite{})
+}
 
-func (s *QueueSuite) SetUpSuite(c *check.C) {
+func (s *QueueSuite) SetupSuite() {
 	s.store = &QueueTestStore{}
 }
 
-func (s *QueueSuite) SetUpTest(c *check.C) {
+func (s *QueueSuite) SetupTest() {
 	s.store.err = nil
 	s.store.hasAddress = true
+	s.store.resetPoll()
 }
 
 type fakeMetrics struct {
@@ -47,8 +51,12 @@ func (f *fakeMetrics) QueueNotificationMiss(name, address string) {
 }
 
 type QueueTestStore struct {
-	llf            *local.ListenerProvider
-	err            error
+	llf *local.ListenerProvider
+	err error
+	// The poll goroutine of PollAddress reads and changes polled, poll and
+	// pollErr while the test changes them. Use the methods below, which hold
+	// pollMutex.
+	pollMutex      sync.Mutex
 	polled         int
 	poll           bool
 	pollErr        error
@@ -112,8 +120,31 @@ func (s *QueueTestStore) IsQueueAddressInProgress(ctx context.Context, address s
 }
 
 func (s *QueueTestStore) IsQueueAddressComplete(ctx context.Context, address string) (bool, error) {
+	s.pollMutex.Lock()
+	defer s.pollMutex.Unlock()
 	s.polled++
 	return s.poll, s.pollErr
+}
+
+func (s *QueueTestStore) setPoll(poll bool, pollErr error) {
+	s.pollMutex.Lock()
+	defer s.pollMutex.Unlock()
+	s.poll = poll
+	s.pollErr = pollErr
+}
+
+func (s *QueueTestStore) polledCount() int {
+	s.pollMutex.Lock()
+	defer s.pollMutex.Unlock()
+	return s.polled
+}
+
+func (s *QueueTestStore) resetPoll() {
+	s.pollMutex.Lock()
+	defer s.pollMutex.Unlock()
+	s.polled = 0
+	s.poll = false
+	s.pollErr = nil
 }
 
 func (s *QueueTestStore) NotifyExtend(ctx context.Context, permit uint64) error {
@@ -186,7 +217,7 @@ func (f *fakeWrapper) Dequeue(ctx context.Context, queueName string, work queue.
 func (f *fakeWrapper) Finish(data interface{}) {
 }
 
-func (s *QueueSuite) TestNewQueue(c *check.C) {
+func (s *QueueSuite) TestNewQueue() {
 	msgs := make(chan listener.Notification)
 	stop := make(chan bool)
 	cf := &fakeCarrierFactory{}
@@ -205,14 +236,18 @@ func (s *QueueSuite) TestNewQueue(c *check.C) {
 		StopChan:               stop,
 		JobLifecycleWrapper:    &fakeWrapper{},
 	})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
+	// Stop the broadcast goroutine, so that it does not leak into later tests.
+	defer func() {
+		stop <- true
+	}()
 
 	var typeQueue queue.Queue
 	typeQueue = q
 	_ = typeQueue
 }
 
-func (s *QueueSuite) TestRecord(c *check.C) {
+func (s *QueueSuite) TestRecord() {
 	q := &DatabaseQueue{
 		store:   s.store,
 		wrapper: &fakeWrapper{},
@@ -220,32 +255,32 @@ func (s *QueueSuite) TestRecord(c *check.C) {
 	ctx := context.Background()
 
 	err := q.RecordFailure(ctx, "abc", errors.New("test"))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = q.RecordFailure(ctx, "abc", nil)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *QueueSuite) TestRecordErrs(c *check.C) {
+func (s *QueueSuite) TestRecordErrs() {
 	s.store.err = errors.New("kaboom!")
 	q := &DatabaseQueue{
 		store:   s.store,
 		wrapper: &fakeWrapper{},
 	}
 	err := q.RecordFailure(context.Background(), "abc", errors.New("test"))
-	c.Assert(err, check.NotNil)
+	s.Require().Error(err)
 }
 
-func (s *QueueSuite) TestPush(c *check.C) {
+func (s *QueueSuite) TestPush() {
 	q := &DatabaseQueue{
 		store:          s.store,
 		carrierFactory: &fakeCarrierFactory{},
 		wrapper:        &fakeWrapper{},
 	}
 	err := q.Push(context.Background(), 9, 0, &FakeWork{})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *QueueSuite) TestPeek(c *check.C) {
+func (s *QueueSuite) TestPeek() {
 	peek := []queue.QueueWork{
 		{
 			Address:  "abc",
@@ -268,26 +303,26 @@ func (s *QueueSuite) TestPeek(c *check.C) {
 
 	// Error in store
 	_, err := q.Peek(ctx, func(work *queue.QueueWork) (bool, error) { return true, nil }, 5)
-	c.Assert(err, check.ErrorMatches, "peek error")
+	s.Require().EqualError(err, "peek error")
 
 	// Error in filter
 	cstore.peekErr = nil
 	_, err = q.Peek(ctx, func(work *queue.QueueWork) (bool, error) {
 		return false, errors.New("filter error")
 	}, 5)
-	c.Assert(err, check.ErrorMatches, "filter error")
+	s.Require().EqualError(err, "filter error")
 
 	// Ok with filter
 	results, err := q.Peek(ctx, func(work *queue.QueueWork) (bool, error) {
 		return work.Address == "abc", nil
 	}, 5)
-	c.Assert(err, check.IsNil)
-	c.Assert(results, check.DeepEquals, []queue.QueueWork{
+	s.Require().NoError(err)
+	s.Require().Equal([]queue.QueueWork{
 		{
 			Address:  "abc",
 			WorkType: 5,
 		},
-	})
+	}, results)
 }
 
 type FakeJob struct {
@@ -300,7 +335,7 @@ func (*FakeJob) Type() uint64 {
 	return 0
 }
 
-func (s *QueueSuite) TestGetAvailable(c *check.C) {
+func (s *QueueSuite) TestGetAvailable() {
 	q := &DatabaseQueue{
 		store:   s.store,
 		wrapper: &fakeWrapper{},
@@ -310,12 +345,12 @@ func (s *QueueSuite) TestGetAvailable(c *check.C) {
 	enabled.SetEnabled(4, true)
 	stop := make(chan bool)
 	queueWork, err := q.Get(context.Background(), 2, make(chan uint64), enabled, stop)
-	c.Assert(err, check.IsNil)
-	c.Check(queueWork.Permit, check.Equals, permit.Permit(34))
-	c.Check(s.store.enabled, utils.SliceEquivalent, []uint64{3, 4})
+	s.Require().NoError(err)
+	s.Equal(permit.Permit(34), queueWork.Permit)
+	s.ElementsMatch([]uint64{3, 4}, s.store.enabled)
 }
 
-func (s *QueueSuite) TestGetWait(c *check.C) {
+func (s *QueueSuite) TestGetWait() {
 	q := &DatabaseQueue{
 		store:       s.store,
 		subscribe:   make(chan broadcaster.Subscription),
@@ -354,9 +389,9 @@ func (s *QueueSuite) TestGetWait(c *check.C) {
 		enabled := &queue.DefaultQueueSupportedTypes{}
 		stop := make(chan bool)
 		queueWork, err := q.Get(context.Background(), 1, maxPriorityChan, enabled, stop)
-		c.Check(priorityChanged, check.Equals, true)
-		c.Assert(err, check.IsNil)
-		c.Check(queueWork.Permit, check.Equals, permit.Permit(34))
+		s.True(priorityChanged)
+		s.Require().NoError(err)
+		s.Equal(permit.Permit(34), queueWork.Permit)
 		done <- true
 	}()
 
@@ -381,7 +416,7 @@ func (s *QueueSuite) TestGetWait(c *check.C) {
 		done <- true
 	}()
 	<-done
-	c.Assert(timeout, check.IsNil)
+	s.Require().Nil(timeout)
 }
 
 // racePopStore simulates a push that commits while a pop is running: pop number
@@ -409,7 +444,7 @@ func (s *racePopStore) QueuePop(ctx context.Context, name string, maxPriority ui
 	return nil, sql.ErrNoRows
 }
 
-func (s *QueueSuite) getWithPushDuringPop(c *check.C, pushOnPop int) {
+func (s *QueueSuite) getWithPushDuringPop(pushOnPop int) {
 	queueMsgs := make(chan listener.Notification)
 	workMsgs := make(chan listener.Notification)
 	chunkMsgs := make(chan listener.Notification)
@@ -452,45 +487,45 @@ func (s *QueueSuite) getWithPushDuringPop(c *check.C, pushOnPop int) {
 
 	select {
 	case r := <-done:
-		c.Assert(r.err, check.IsNil)
-		c.Check(r.work.Permit, check.Equals, permit.Permit(34))
+		s.Require().NoError(r.err)
+		s.Equal(permit.Permit(34), r.work.Permit)
 	case <-time.After(time.Second):
 		close(stop)
-		c.Fatalf("Get did not return work pushed during pop %d", pushOnPop)
+		s.T().Fatalf("Get did not return work pushed during pop %d", pushOnPop)
 	}
 }
 
 // TestGetPushDuringFirstPop covers a push that lands during the first pop,
 // before Get has subscribed.
-func (s *QueueSuite) TestGetPushDuringFirstPop(c *check.C) {
-	s.getWithPushDuringPop(c, 1)
+func (s *QueueSuite) TestGetPushDuringFirstPop() {
+	s.getWithPushDuringPop(1)
 }
 
 // TestGetPushDuringSubscribedPop covers a push that lands during a pop made while
 // subscribed. The notification must be latched without blocking the broadcaster.
-func (s *QueueSuite) TestGetPushDuringSubscribedPop(c *check.C) {
-	s.getWithPushDuringPop(c, 2)
+func (s *QueueSuite) TestGetPushDuringSubscribedPop() {
+	s.getWithPushDuringPop(2)
 }
 
-func (s *QueueSuite) TestExtend(c *check.C) {
+func (s *QueueSuite) TestExtend() {
 	q := &DatabaseQueue{
 		store:   s.store,
 		wrapper: &fakeWrapper{},
 	}
 	err := q.Extend(context.Background(), permit.Permit(9))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *QueueSuite) TestDelete(c *check.C) {
+func (s *QueueSuite) TestDelete() {
 	q := &DatabaseQueue{
 		store:   s.store,
 		wrapper: &fakeWrapper{},
 	}
 	err := q.Delete(context.Background(), permit.Permit(9))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *QueueSuite) TestPushErrs(c *check.C) {
+func (s *QueueSuite) TestPushErrs() {
 	s.store.err = errors.New("push error")
 	q := &DatabaseQueue{
 		store:          s.store,
@@ -498,10 +533,10 @@ func (s *QueueSuite) TestPushErrs(c *check.C) {
 		wrapper:        &fakeWrapper{},
 	}
 	err := q.Push(context.Background(), 9, 0, &FakeWork{})
-	c.Assert(err, check.ErrorMatches, "push error")
+	s.Require().EqualError(err, "push error")
 }
 
-func (s *QueueSuite) TestGetErrs(c *check.C) {
+func (s *QueueSuite) TestGetErrs() {
 	s.store.err = errors.New("Kaboom!")
 	q := &DatabaseQueue{
 		store:   s.store,
@@ -510,34 +545,34 @@ func (s *QueueSuite) TestGetErrs(c *check.C) {
 	enabled := &queue.DefaultQueueSupportedTypes{}
 	stop := make(chan bool)
 	queueWork, err := q.Get(context.Background(), 0, make(chan uint64), enabled, stop)
-	c.Assert(err, check.NotNil)
-	c.Check(queueWork, check.IsNil)
+	s.Require().Error(err)
+	s.Nil(queueWork)
 }
 
-func (s *QueueSuite) TestExtendErrs(c *check.C) {
+func (s *QueueSuite) TestExtendErrs() {
 	s.store.err = errors.New("Kaboom!")
 	q := &DatabaseQueue{
 		store:   s.store,
 		wrapper: &fakeWrapper{},
 	}
 	err := q.Extend(context.Background(), permit.Permit(9))
-	c.Assert(err, check.NotNil)
+	s.Require().Error(err)
 }
 
-func (s *QueueSuite) TestDeleteErrs(c *check.C) {
+func (s *QueueSuite) TestDeleteErrs() {
 	s.store.err = errors.New("Kaboom!")
 	q := &DatabaseQueue{
 		store:   s.store,
 		wrapper: &fakeWrapper{},
 	}
 	err := q.Delete(context.Background(), permit.Permit(9))
-	c.Assert(err, check.NotNil)
+	s.Require().Error(err)
 }
 
-func (s *QueueSuite) TestPollErr(c *check.C) {
-	defer leaktest.Check(c)
+func (s *QueueSuite) TestPollErr() {
+	defer leaktest.Check(s.T())()
 
-	s.store.pollErr = errors.New("horrible error")
+	s.store.setPoll(false, errors.New("horrible error"))
 	q := &DatabaseQueue{
 		store:               s.store,
 		addressPollInterval: time.Millisecond * 5,
@@ -560,10 +595,10 @@ func (s *QueueSuite) TestPollErr(c *check.C) {
 	errCh := q.PollAddress(context.Background(), "something")
 
 	err := <-errCh
-	c.Check(err, check.ErrorMatches, "horrible error")
+	s.EqualError(err, "horrible error")
 
 	<-errCh
-	c.Assert(s.store.polled, check.Equals, 1)
+	s.Require().Equal(1, s.store.polledCount())
 }
 
 // TestPollErrAbandonedReceiver reproduces the goroutine leak from
@@ -574,15 +609,10 @@ func (s *QueueSuite) TestPollErr(c *check.C) {
 // never read from errCh; leaktest.Check then asserts the poll goroutine has
 // exited. With an unbuffered errCh the goroutine blocks on `errCh <- err` and
 // this fails; with a buffered errCh it sends, closes, and returns.
-func (s *QueueSuite) TestPollErrAbandonedReceiver(c *check.C) {
-	// NOTE: this uses the correct leaktest form — `defer leaktest.Check(c)()`
-	// (Check returns a checker func that must be invoked at return). The other
-	// tests in this file call `defer leaktest.Check(c)` without the trailing
-	// (), which discards the checker and never actually asserts; fixing those
-	// is out of scope here.
-	defer leaktest.Check(c)()
+func (s *QueueSuite) TestPollErrAbandonedReceiver() {
+	defer leaktest.Check(s.T())()
 
-	s.store.pollErr = errors.New("horrible error")
+	s.store.setPoll(false, errors.New("horrible error"))
 	q := &DatabaseQueue{
 		store:               s.store,
 		addressPollInterval: time.Millisecond * 5,
@@ -608,10 +638,10 @@ func (s *QueueSuite) TestPollErrAbandonedReceiver(c *check.C) {
 	_ = q.PollAddress(context.Background(), "something")
 }
 
-func (s *QueueSuite) TestPollLockErr(c *check.C) {
-	defer leaktest.Check(c)
+func (s *QueueSuite) TestPollLockErr() {
+	defer leaktest.Check(s.T())()
 
-	s.store.pollErr = errors.New("database is locked")
+	s.store.setPoll(false, errors.New("database is locked"))
 	q := &DatabaseQueue{
 		store:               s.store,
 		addressPollInterval: time.Millisecond * 5,
@@ -635,19 +665,18 @@ func (s *QueueSuite) TestPollLockErr(c *check.C) {
 
 	go func() {
 		time.Sleep(time.Millisecond * 30)
-		s.store.pollErr = nil
-		s.store.poll = true
+		s.store.setPoll(true, nil)
 	}()
 
 	err := <-errCh
-	c.Assert(err, check.IsNil)
-	c.Assert(s.store.polled > 1, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().Greater(s.store.polledCount(), 1)
 }
 
-func (s *QueueSuite) TestPollTickOk(c *check.C) {
-	defer leaktest.Check(c)
+func (s *QueueSuite) TestPollTickOk() {
+	defer leaktest.Check(s.T())()
 
-	s.store.poll = false
+	s.store.setPoll(false, nil)
 	fm := &fakeMetrics{}
 	q := &DatabaseQueue{
 		store:               s.store,
@@ -673,16 +702,16 @@ func (s *QueueSuite) TestPollTickOk(c *check.C) {
 
 	go func() {
 		time.Sleep(time.Millisecond * 30)
-		s.store.poll = true
+		s.store.setPoll(true, nil)
 	}()
 
 	<-errCh
-	c.Assert(s.store.polled > 1, check.Equals, true)
-	c.Assert(fm.count, check.Equals, 1)
+	s.Require().Greater(s.store.polledCount(), 1)
+	s.Require().Equal(1, fm.count)
 }
 
-func (s *QueueSuite) TestPollNotifyOk(c *check.C) {
-	defer leaktest.Check(c)
+func (s *QueueSuite) TestPollNotifyOk() {
+	defer leaktest.Check(s.T())()
 
 	cstore := &QueueTestStore{}
 	q := &DatabaseQueue{
@@ -721,15 +750,15 @@ func (s *QueueSuite) TestPollNotifyOk(c *check.C) {
 	// Now the work is done
 	// Sleep a bit to prevent a race when setting store.poll = true
 	time.Sleep(100 * time.Millisecond)
-	cstore.poll = true
+	cstore.setPoll(true, nil)
 	workMsgs <- agenttypes.NewWorkCompleteNotification("something", 10)
 
 	<-errCh
-	c.Assert(cstore.polled, check.Equals, 3)
+	s.Require().Equal(3, cstore.polledCount())
 }
 
-func (s *QueueSuite) TestPollNotifyChunkOk(c *check.C) {
-	defer leaktest.Check(c)
+func (s *QueueSuite) TestPollNotifyChunkOk() {
+	defer leaktest.Check(s.T())()
 
 	cstore := &QueueTestStore{}
 	q := &DatabaseQueue{
@@ -765,10 +794,10 @@ func (s *QueueSuite) TestPollNotifyChunkOk(c *check.C) {
 	chunkMsgs <- &fakeChunkNotification{address: "something"}
 
 	<-errCh
-	c.Assert(cstore.polled, check.Equals, 1)
+	s.Require().Equal(1, cstore.polledCount())
 }
 
-func (s *QueueSuite) TestHasAddressError(c *check.C) {
+func (s *QueueSuite) TestHasAddressError() {
 	cstore := &QueueTestStore{
 		hasAddressErr: errors.New("check address error"),
 	}
@@ -777,10 +806,10 @@ func (s *QueueSuite) TestHasAddressError(c *check.C) {
 		wrapper: &fakeWrapper{},
 	}
 	_, err := q.IsAddressInQueue(context.Background(), "something")
-	c.Assert(err, check.ErrorMatches, "check address error")
+	s.Require().EqualError(err, "check address error")
 }
 
-func (s *QueueSuite) TestHasAddressOk(c *check.C) {
+func (s *QueueSuite) TestHasAddressOk() {
 	cstore := &QueueTestStore{
 		hasAddress: true,
 	}
@@ -789,16 +818,16 @@ func (s *QueueSuite) TestHasAddressOk(c *check.C) {
 		wrapper: &fakeWrapper{},
 	}
 	has, err := q.IsAddressInQueue(context.Background(), "something")
-	c.Assert(err, check.IsNil)
-	c.Assert(has, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().True(has)
 }
 
 // TestUnsubscribeAfterStop verifies that Unsubscribe does not block when called
 // after the queue's internal broadcaster has stopped. This was a bug where the
 // send to the unsubscribe channel would block forever if the broadcast loop had
 // exited.
-func (s *QueueSuite) TestUnsubscribeAfterStop(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *QueueSuite) TestUnsubscribeAfterStop() {
+	defer leaktest.Check(s.T())()
 
 	msgs := make(chan listener.Notification)
 	stop := make(chan bool)
@@ -818,7 +847,7 @@ func (s *QueueSuite) TestUnsubscribeAfterStop(c *check.C) {
 		StopChan:               stop,
 		JobLifecycleWrapper:    &fakeWrapper{},
 	})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Type assert to get access to SubscribeOne/Unsubscribe methods
 	q := qi.(*DatabaseQueue)
@@ -845,15 +874,15 @@ func (s *QueueSuite) TestUnsubscribeAfterStop(c *check.C) {
 	case <-done:
 		// Success - Unsubscribe returned
 	case <-time.After(time.Second):
-		c.Fatal("Unsubscribe blocked after queue broadcaster stopped")
+		s.T().Fatal("Unsubscribe blocked after queue broadcaster stopped")
 	}
 }
 
 // TestSubscribeOneAfterStop verifies that SubscribeOne does not block when called
 // after the queue's internal broadcaster has stopped, returns nil, and that
 // calling Unsubscribe on the nil channel does not leak goroutines.
-func (s *QueueSuite) TestSubscribeOneAfterStop(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *QueueSuite) TestSubscribeOneAfterStop() {
+	defer leaktest.Check(s.T())()
 
 	msgs := make(chan listener.Notification)
 	stop := make(chan bool)
@@ -873,7 +902,7 @@ func (s *QueueSuite) TestSubscribeOneAfterStop(c *check.C) {
 		StopChan:               stop,
 		JobLifecycleWrapper:    &fakeWrapper{},
 	})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Type assert to get access to SubscribeOne method
 	q := qi.(*DatabaseQueue)
@@ -897,9 +926,9 @@ func (s *QueueSuite) TestSubscribeOneAfterStop(c *check.C) {
 	select {
 	case <-done:
 		// Success - SubscribeOne returned
-		c.Assert(ch, check.IsNil)
+		s.Require().Nil(ch)
 	case <-time.After(time.Second):
-		c.Fatal("SubscribeOne blocked after queue broadcaster stopped")
+		s.T().Fatal("SubscribeOne blocked after queue broadcaster stopped")
 	}
 
 	// Unsubscribe(nil) should not block or leak goroutines

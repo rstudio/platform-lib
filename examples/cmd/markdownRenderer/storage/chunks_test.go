@@ -8,14 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/examples/cmd/markdownRenderer/notifytypes"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/broadcaster"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
 	storagetypes "github.com/rstudio/platform-lib/v4/pkg/rsstorage/types"
-	"gopkg.in/check.v1"
 )
-
-func TestPackage(t *testing.T) { check.TestingT(t) }
 
 type fakeBroadcaster struct {
 	l chan listener.Notification
@@ -45,17 +44,20 @@ func (d *dummyStore) Notify(ctx context.Context, channel string, n interface{}) 
 }
 
 type ChunksSuite struct {
+	suite.Suite
 }
 
-var _ = check.Suite(&ChunksSuite{})
+func TestChunksSuite(t *testing.T) {
+	suite.Run(t, &ChunksSuite{})
+}
 
-func (s *ChunksSuite) TestWait(c *check.C) {
+func (s *ChunksSuite) TestWait() {
 	ctx := context.Background()
 	awb := &fakeBroadcaster{
 		l: make(chan listener.Notification),
 	}
 	w := NewExampleChunkWaiter(awb)
-	c.Assert(w, check.DeepEquals, &ExampleChunkWaiter{awb: awb})
+	s.Require().Equal(&ExampleChunkWaiter{awb: awb}, w)
 
 	// Test waiting for chunk (ok)
 	cn := &storagetypes.ChunkNotification{
@@ -75,25 +77,25 @@ func (s *ChunksSuite) TestWait(c *check.C) {
 	w.WaitForChunk(ctx, cn)
 }
 
-func (s *ChunksSuite) TestNotify(c *check.C) {
+func (s *ChunksSuite) TestNotify() {
 	ctx := context.Background()
 	cstore := &dummyStore{
 		notify: errors.New("some error"),
 	}
 	cn := NewExampleChunkNotifier(cstore)
-	c.Assert(cn, check.DeepEquals, &ExampleChunkNotifier{store: cstore})
+	s.Require().Equal(&ExampleChunkNotifier{store: cstore}, cn)
 
 	err := cn.Notify(ctx, &storagetypes.ChunkNotification{})
-	c.Assert(err, check.ErrorMatches, "some error")
+	s.Require().EqualError(err, "some error")
 
 	cstore.notify = nil
 	err = cn.Notify(ctx, &storagetypes.ChunkNotification{})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *ChunksSuite) TestMatch(c *check.C) {
+func (s *ChunksSuite) TestMatch() {
 	cm := &ExampleChunkMatcher{}
 	n := notifytypes.NewChunkNotification("myAddress", 10)
-	c.Assert(cm.Match(n, "myAddress"), check.Equals, true)
-	c.Assert(cm.Match(n, "notMyAddress"), check.Equals, false)
+	s.Require().True(cm.Match(n, "myAddress"))
+	s.Require().False(cm.Match(n, "notMyAddress"))
 }

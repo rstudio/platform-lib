@@ -9,20 +9,23 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/examples/cmd/markdownRenderer/queuetypes"
 	"github.com/rstudio/platform-lib/v4/pkg/rscache/test"
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/queue"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
-	"gopkg.in/check.v1"
 )
 
-func TestRendererRunner(t *testing.T) { check.TestingT(t) }
-
 type RendererRunnerSuite struct {
+	suite.Suite
+
 	tempdir test.TempDirHelper
 }
 
-var _ = check.Suite(&RendererRunnerSuite{})
+func TestRendererRunnerSuite(t *testing.T) {
+	suite.Run(t, &RendererRunnerSuite{})
+}
 
 var sampleMarkdown = `
 # Markdown Test Document
@@ -39,72 +42,72 @@ var expectedHtml = `<h1 id="markdown-test-document">Markdown Test Document</h1>
 <p>Hi, here&rsquo;s some text with a <a href="https://www.google.com" target="_blank">link</a>.&rsquo;</p>
 `
 
-func (s *RendererRunnerSuite) TestType(c *check.C) {
-	c.Assert(RendererWork{}.Type(), check.Equals, queuetypes.WorkTypeMarkdown)
+func (s *RendererRunnerSuite) TestType() {
+	s.Require().Equal(queuetypes.WorkTypeMarkdown, RendererWork{}.Type())
 }
 
-func (s *RendererRunnerSuite) TestAddress(c *check.C) {
+func (s *RendererRunnerSuite) TestAddress() {
 	r := RendererWork{SHA: "mysha"}
-	c.Assert(r.Address(), check.Equals, "v1_markdown_mysha.html")
+	s.Require().Equal("v1_markdown_mysha.html", r.Address())
 }
 
-func (s *RendererRunnerSuite) TestNewRendererWork(c *check.C) {
+func (s *RendererRunnerSuite) TestNewRendererWork() {
 	r, err := NewRendererWork(sampleMarkdown)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
-	c.Assert(r.SHA, check.Equals, "de20414117eeca031a8bb70917117be85bf2d65e56a65557184e71f742e99fc6")
+	s.Require().Equal("de20414117eeca031a8bb70917117be85bf2d65e56a65557184e71f742e99fc6", r.SHA)
 }
 
-func (s *RendererRunnerSuite) TestNewRunner(c *check.C) {
+func (s *RendererRunnerSuite) TestNewRunner() {
 	server := &rsstorage.DummyStorageServer{}
 	r := NewRendererRunner(server)
-	c.Check(r, check.DeepEquals, &RendererRunner{
+	s.Equal(&RendererRunner{
 		server: server,
-	})
+	}, r)
 }
 
-func (s *RendererRunnerSuite) TestRunUnmarshalError(c *check.C) {
+func (s *RendererRunnerSuite) TestRunUnmarshalError() {
 	server := &rsstorage.DummyStorageServer{}
 	r := NewRendererRunner(server)
 	bWork := []byte("bad")
 	err := r.Run(context.Background(), queue.RecursableWork{Work: bWork})
-	c.Check(err, check.ErrorMatches, "invalid character 'b' looking for beginning of value")
+	s.EqualError(err, "invalid character 'b' looking for beginning of value")
 }
 
-func (s *RendererRunnerSuite) TestRunCacheError(c *check.C) {
+func (s *RendererRunnerSuite) TestRunCacheError() {
 	server := &rsstorage.DummyStorageServer{
 		PutErr: errors.New("cache error"),
 	}
 	r := NewRendererRunner(server)
 	w, err := NewRendererWork(sampleMarkdown)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	bWork, err := json.Marshal(w)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = r.Run(context.Background(), queue.RecursableWork{Work: bWork})
-	c.Check(err, check.ErrorMatches, `renderer_runner error: cache error`)
+	s.EqualError(err, "renderer_runner error: cache error")
 }
 
-func (s *RendererRunnerSuite) TestRunOk(c *check.C) {
+func (s *RendererRunnerSuite) TestRunOk() {
 	server := &rsstorage.DummyStorageServer{}
 	r := NewRendererRunner(server)
 	w, err := NewRendererWork(sampleMarkdown)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	bWork, err := json.Marshal(w)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = r.Run(context.Background(), queue.RecursableWork{Work: bWork})
-	c.Check(err, check.IsNil)
-	c.Check(server.PutCalled, check.Equals, 1)
+	s.NoError(err)
+	s.Equal(1, server.PutCalled)
 }
 
-func (s *RendererRunnerSuite) TestResolverSuccess(c *check.C) {
+func (s *RendererRunnerSuite) TestResolverSuccess() {
 	server := &rsstorage.DummyStorageServer{}
 	r := NewRendererRunner(server)
 	w := bytes.NewBuffer([]byte{})
 	work, err := NewRendererWork(sampleMarkdown)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	_, _, err = r.getResolverText(&work)(w)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Check the output.
-	c.Assert(w.String(), check.Equals, expectedHtml)
+	s.Require().Equal(expectedHtml, w.String())
 }

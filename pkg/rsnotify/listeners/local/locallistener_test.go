@@ -9,31 +9,32 @@ import (
 	"time"
 
 	"github.com/fortytw2/leaktest"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
 )
 
 type LocalNotifySuite struct {
+	suite.Suite
 }
 
-var _ = check.Suite(&LocalNotifySuite{})
+func TestLocalNotifySuite(t *testing.T) {
+	suite.Run(t, &LocalNotifySuite{})
+}
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
-func (s *LocalNotifySuite) TestNewLocalListener(c *check.C) {
+func (s *LocalNotifySuite) TestNewLocalListener() {
 	f := NewListenerProvider(ListenerProviderArgs{})
 	l := f.New("test-a")
-	c.Check(l.guid, check.HasLen, 36)
+	s.Len(l.guid, 36)
 	l.guid = ""
-	c.Check(l, check.DeepEquals, &Listener{
+	s.Equal(&Listener{
 		name:     "test-a",
 		provider: f,
-	})
+	}, l)
 }
 
-func (s *LocalNotifySuite) TestNotifications(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *LocalNotifySuite) TestNotifications() {
+	defer leaktest.Check(s.T())()
 
 	f := NewListenerProvider(ListenerProviderArgs{})
 	l := f.New("test-a")
@@ -44,7 +45,7 @@ func (s *LocalNotifySuite) TestNotifications(c *check.C) {
 
 	// Listen for notifications
 	data, errs, err := l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	done := make(chan struct{})
 	count := 0
 	var testError error
@@ -78,7 +79,7 @@ func (s *LocalNotifySuite) TestNotifications(c *check.C) {
 
 	// Wait for test to complete
 	<-done
-	c.Assert(testError, check.IsNil)
+	s.Require().Nil(testError)
 
 	// Clean up
 	l.Stop()
@@ -87,13 +88,13 @@ func (s *LocalNotifySuite) TestNotifications(c *check.C) {
 
 	// Attempt more notifications after stopping. These should not be received.
 	f.Notify("test-a", &tn)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	f.Notify("test-a", &tn)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Start again, and listen for more notifications
 	data, errs, err = l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Start another listener
 	l2 := f.New("test-bb")
@@ -106,11 +107,11 @@ func (s *LocalNotifySuite) TestNotifications(c *check.C) {
 		for {
 			select {
 			case i := <-data:
-				c.Assert(i.(*listener.TestNotification).Val, check.Equals, "second-test")
+				s.Require().Equal("second-test", i.(*listener.TestNotification).Val)
 				return
 			case e := <-errs:
 				slog.Error("error received", "error", e)
-				c.FailNow()
+				s.T().FailNow()
 			}
 		}
 	}()
@@ -122,42 +123,42 @@ func (s *LocalNotifySuite) TestNotifications(c *check.C) {
 		for {
 			select {
 			case i := <-data2:
-				c.Assert(i.(*listener.TestNotification).Val, check.Equals, "second-test-bb")
+				s.Require().Equal("second-test-bb", i.(*listener.TestNotification).Val)
 				return
 			case e := <-errs2:
 				slog.Error("error received", "error", e)
-				c.FailNow()
+				s.T().FailNow()
 			}
 		}
 	}()
 
 	// This notification should be received.
 	f.Notify("test-a", &listener.TestNotification{Val: "second-test"})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// This notification should not be received.
 	f.Notify("test-zz", &listener.TestNotification{Val: "second-test-not-received"})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// This notification should be received.
 	f.Notify("test-bb", &listener.TestNotification{Val: "second-test-bb"})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Wait for tests to complete
 	<-done
 	<-done2
 
 	// Clean up
-	c.Assert(f.listeners, check.HasLen, 2)
+	s.Require().Len(f.listeners, 2)
 	l.Stop()
-	c.Assert(f.listeners, check.HasLen, 1)
+	s.Require().Len(f.listeners, 1)
 	l2.Stop()
 
-	c.Assert(f.listeners, check.HasLen, 0)
+	s.Require().Len(f.listeners, 0)
 }
 
-func (s *LocalNotifySuite) TestNotificationsBlock(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *LocalNotifySuite) TestNotificationsBlock() {
+	defer leaktest.Check(s.T())()
 
 	f := NewListenerProvider(ListenerProviderArgs{})
 	l := f.New("test-a")
@@ -168,7 +169,7 @@ func (s *LocalNotifySuite) TestNotificationsBlock(c *check.C) {
 
 	// Listen for notifications
 	data, errs, err := l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	done := make(chan struct{})
 	count := 0
 	var testError error
@@ -206,21 +207,21 @@ func (s *LocalNotifySuite) TestNotificationsBlock(c *check.C) {
 
 	// Block receiving any notifications until all have been sent
 	slog.Info("All messages have been sent")
-	c.Assert(f.listeners, check.HasLen, 1)
+	s.Require().Len(f.listeners, 1)
 	close(blocker)
 
 	// Wait for test to complete
 	<-done
-	c.Assert(testError, check.IsNil)
+	s.Require().Nil(testError)
 
 	// Clean up
 	l.Stop()
 
-	c.Assert(f.listeners, check.HasLen, 0)
+	s.Require().Len(f.listeners, 0)
 }
 
-func (s *LocalNotifySuite) TestNotificationsErrs(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *LocalNotifySuite) TestNotificationsErrs() {
+	defer leaktest.Check(s.T())()
 
 	f := NewListenerProvider(ListenerProviderArgs{})
 	l := f.New("test-a")
@@ -231,7 +232,7 @@ func (s *LocalNotifySuite) TestNotificationsErrs(c *check.C) {
 
 	// Listen for notifications
 	data, errs, err := l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	done := make(chan struct{})
 	count := 0
 	errCount := 0
@@ -275,16 +276,16 @@ func (s *LocalNotifySuite) TestNotificationsErrs(c *check.C) {
 
 	// Wait for test to complete
 	<-done
-	c.Assert(testError, check.IsNil)
+	s.Require().Nil(testError)
 
 	// Clean up
 	l.Stop()
 
-	c.Assert(f.listeners, check.HasLen, 0)
+	s.Require().Len(f.listeners, 0)
 }
 
-func (s *LocalNotifySuite) TestNotificationsDeadlockOnClose(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *LocalNotifySuite) TestNotificationsDeadlockOnClose() {
+	defer leaktest.Check(s.T())()
 
 	// When handling addressed queue work, there's a chance that `PollAddress`
 	// may find the completed work before a notification is received that the
@@ -310,7 +311,7 @@ func (s *LocalNotifySuite) TestNotificationsDeadlockOnClose(c *check.C) {
 
 	// Start listening
 	_, _, err := l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Send some data across the main test channel. Do this in a separate goroutine
 	// so it doesn't block. Since we have not yet notified/closed `starter` (see
@@ -342,11 +343,11 @@ func (s *LocalNotifySuite) TestNotificationsDeadlockOnClose(c *check.C) {
 
 	// Make sure we know we stopped
 	<-stopped
-	c.Assert(f.listeners, check.HasLen, 0)
+	s.Require().Len(f.listeners, 0)
 	slog.Info("Stop completed. No listeners")
 
 	// Finally, wait for the notification to complete. The timeout/retry mechanism
 	// ensures that we don't block here forever.
 	<-done
-	c.Assert(testError, check.IsNil)
+	s.Require().Nil(testError)
 }

@@ -4,16 +4,21 @@ package internal
 
 import (
 	"context"
+	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-type ChunksSuite struct{}
+type ChunksSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&ChunksSuite{})
+func TestChunksSuite(t *testing.T) {
+	suite.Run(t, &ChunksSuite{})
+}
 
-func (s *ChunksSuite) TestWriteChunkedZeroChunkSize(c *check.C) {
+func (s *ChunksSuite) TestWriteChunkedZeroChunkSize() {
 	w := &DefaultChunkUtils{}
 	err := w.WriteChunked(context.Background(), "dir", "address", 10, nil)
-	c.Assert(err, check.ErrorMatches, "chunk size must be greater than zero")
+	s.Require().EqualError(err, "chunk size must be greater than zero")
 }
