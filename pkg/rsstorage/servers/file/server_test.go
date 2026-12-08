@@ -816,7 +816,7 @@ func (s *FileStorageServerSuite) TestDiskUsageCacheTimeout() {
 	}
 
 	_, err := diskUsage("testdata", time.Nanosecond, time.Minute)
-	s.Require().ErrorIs(err, cacheTimeoutErr)
+	s.Require().Equal(cacheTimeoutErr, err)
 }
 
 func (s *FileStorageServerSuite) TestDiskUsageWalkTimeout() {
@@ -840,7 +840,7 @@ func (s *FileStorageServerSuite) TestDiskUsageWalkTimeout() {
 	}
 
 	_, err := diskUsage("testdata", time.Minute, time.Nanosecond)
-	s.Require().ErrorIs(err, walkTimeoutErr)
+	s.Require().Equal(walkTimeoutErr, err)
 }
 
 func TestFileEnumerationSuite(t *testing.T) {
@@ -1084,7 +1084,7 @@ func (s *FileEnumerationSuite) TestEnumerateWalkTimeout() {
 	}
 
 	_, err := enumerate(context.Background(), "testdata", "", time.Nanosecond)
-	s.Require().ErrorIs(err, walkTimeoutErr)
+	s.Require().Equal(walkTimeoutErr, err)
 }
 
 // TestEnumerateWalkTimeoutDoesNotLeakWalker covers the abandoned-walker case.
@@ -1111,7 +1111,7 @@ func (s *FileEnumerationSuite) TestEnumerateWalkTimeoutDoesNotLeakWalker() {
 	// A nanosecond stall timeout makes the reader give up immediately, while the
 	// walker is still blocked trying to hand over item 257.
 	_, err := enumerate(context.Background(), dir, "", time.Nanosecond)
-	s.Require().ErrorIs(err, walkTimeoutErr)
+	s.Require().Equal(walkTimeoutErr, err)
 }
 
 // A cancelled walk that produces no matching items must still report the
@@ -1132,7 +1132,7 @@ func (s *FileEnumerationSuite) TestEnumerateCancelledWithNoMatchesReportsCancell
 
 	// "nomatch" selects none of the files above, so no send is ever attempted.
 	items, err := enumerate(ctx, dir, "nomatch", time.Minute)
-	s.Require().ErrorIs(err, context.Canceled)
+	s.Require().Equal(context.Canceled, err)
 	s.Nil(items)
 }
 
@@ -1155,7 +1155,7 @@ func (s *FileEnumerationSuite) TestEnumerateCancelledDoesNotReturnPartialResults
 	cancel()
 
 	items, err := enumerate(ctx, dir, "", time.Minute)
-	s.Require().ErrorIs(err, context.Canceled)
+	s.Require().Equal(context.Canceled, err)
 	s.Nil(items)
 }
 
@@ -1186,10 +1186,10 @@ func (s *FileEnumerationSuite) TestEnumerateDoesNotLogAnEndedContextAsAFault() {
 	} {
 		logs := countLogRecords(func() {
 			_, err := server.Enumerate(tc.ctx)
-			s.ErrorIs(err, tc.want, "%s", tc.desc)
+			s.Equal(tc.want, err, "%s", tc.desc)
 
 			_, err = server.EnumeratePrefix(tc.ctx, "PACK")
-			s.ErrorIs(err, tc.want, "%s", tc.desc)
+			s.Equal(tc.want, err, "%s", tc.desc)
 		})
 		s.Equal(0, logs, "%s: logged an ended context as a storage fault", tc.desc)
 	}
@@ -1201,7 +1201,7 @@ func (s *FileEnumerationSuite) TestEnumerateDoesNotLogAnEndedContextAsAFault() {
 
 		server.walkTimeout = time.Nanosecond
 		_, err = server.Enumerate(context.Background())
-		s.ErrorIs(err, walkTimeoutErr)
+		s.Equal(walkTimeoutErr, err)
 	})
 	s.Equal(1, logs, "a walk timeout must still be reported")
 }

@@ -1378,7 +1378,7 @@ func (s *S3StorageServerSuite) TestValidate() {
 	s3Store, ok = server.(*StorageServer)
 	s.Require().True(ok)
 	err = s3Store.Validate(ctx)
-	s.ErrorIs(err, uploadErr)
+	s.Equal(uploadErr, err)
 
 	svc = &fakeS3{
 		headErr: headErr,
@@ -1394,7 +1394,7 @@ func (s *S3StorageServerSuite) TestValidate() {
 	s3Store, ok = server.(*StorageServer)
 	s.Require().True(ok)
 	err = s3Store.Validate(ctx)
-	s.ErrorIs(err, headErr)
+	s.Equal(headErr, err)
 
 	svc = &fakeS3{
 		headErr: deleteErr,
@@ -1410,5 +1410,5 @@ func (s *S3StorageServerSuite) TestValidate() {
 	s3Store, ok = server.(*StorageServer)
 	s.Require().True(ok)
 	err = s3Store.Validate(ctx)
-	s.ErrorIs(err, deleteErr)
+	s.Equal(deleteErr, err)
 }

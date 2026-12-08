@@ -384,15 +384,17 @@ func (s *QueueSuite) TestGetWait() {
 
 	// Blocks on `q.Get` until the maxPriority is bumped
 	// to at least 2.
-	done := make(chan bool)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		enabled := &queue.DefaultQueueSupportedTypes{}
 		stop := make(chan bool)
 		queueWork, err := q.Get(context.Background(), 1, maxPriorityChan, enabled, stop)
 		s.True(priorityChanged)
-		s.Require().NoError(err)
+		if !s.NoError(err) {
+			return
+		}
 		s.Equal(permit.Permit(34), queueWork.Permit)
-		done <- true
 	}()
 
 	// Signal that work is ready (but priority constraints are not yet met
@@ -409,14 +411,11 @@ func (s *QueueSuite) TestGetWait() {
 	<-changeComplete
 
 	// Block until done, with a 5 second timeout
-	var timeout error
-	go func() {
-		time.Sleep(5 * time.Second)
-		timeout = errors.New("test timeout")
-		done <- true
-	}()
-	<-done
-	s.Require().Nil(timeout)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		s.FailNow("test timeout")
+	}
 }
 
 // racePopStore simulates a push that commits while a pop is running: pop number

@@ -86,7 +86,7 @@ func testPop(ctx context.Context, store Store, firstRun bool, delete bool, t *te
 		job := FakeJob{}
 		queueWork, err := store.QueuePop(ctx, "test", max, []uint64{expectedType})
 		require.NoError(t, err)
-		assert.NotEqual(t, uint64(0), queueWork.Permit)
+		assert.NotEqual(t, permit.Permit(0), queueWork.Permit)
 		assert.Equal(t, expectedType, queueWork.WorkType)
 		err = json.Unmarshal(queueWork.Work, &job)
 		require.NoError(t, err)

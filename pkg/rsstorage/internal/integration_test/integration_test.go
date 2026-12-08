@@ -128,17 +128,19 @@ func EphemeralPostgresPool(dbname string) (pool *pgxpool.Pool, err error) {
 
 // createTestBucket creates an S3 bucket for one test and removes it when the
 // test ends. If a bucket with the same name is left from an earlier run, it
-// is emptied, so that the tests can run again against the same MinIO server.
+// is emptied, so that the tests can run again against the same server.
 func createTestBucket(t *testing.T, svc s3server.S3Wrapper, bucket string) {
 	t.Helper()
 	ctx := context.Background()
 	_, err := svc.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
 	var owned *s3Types.BucketAlreadyOwnedByYou
 	if errors.As(err, &owned) {
-		emptyTestBucket(t, svc, bucket)
 		err = nil
 	}
 	require.NoError(t, err)
+	// MinIO returns BucketAlreadyOwnedByYou for a bucket that exists. AWS
+	// in us-east-1 returns success. Thus empty the bucket in all cases.
+	emptyTestBucket(t, svc, bucket)
 
 	t.Cleanup(func() {
 		emptyTestBucket(t, svc, bucket)
@@ -148,7 +150,8 @@ func createTestBucket(t *testing.T, svc s3server.S3Wrapper, bucket string) {
 }
 
 // emptyTestBucket removes all objects from a bucket. S3 does not remove a
-// bucket that has objects.
+// bucket that has objects. The ListObjects method of the wrapper reads all
+// pages, so this function also removes more than 1,000 objects.
 func emptyTestBucket(t *testing.T, svc s3server.S3Wrapper, bucket string) {
 	t.Helper()
 	ctx := context.Background()
@@ -304,10 +307,10 @@ func (s *StorageIntegrationSuite) CheckFile(server rsstorage.StorageServer, test
 	slog.Info("Verifying existence", "test", test, "address", address, "server", class, "dir", dir)
 
 	// Next, get it
-	r, ch, sz, _, ok, err := server.Get(context.Background(), dir, address)
+	r, ch, gotSz, _, ok, err := server.Get(context.Background(), dir, address)
 	s.NoError(err)
 	s.True(ok)
-	s.Equal(sz, sz)
+	s.Equal(sz, gotSz, "size of %s/%s on server %s", dir, address, class)
 	if chunked {
 		s.NotNil(ch)
 	} else {
@@ -663,9 +666,10 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHang() {
 		defer close(failed)
 		slog.Info("put: adding an item to S3 in a separate goroutine")
 		// Put an item into S3. This will fail
-		_, _, err = s3Server.Put(ctx, resolver("test-failure"), "", itemAddress)
-		s.Require().Error(err)
-		s.Require().True(strings.HasSuffix(err.Error(), "failure resolving data"))
+		_, _, putErr := s3Server.Put(ctx, resolver("test-failure"), "", itemAddress)
+		if s.Error(putErr) {
+			s.True(strings.HasSuffix(putErr.Error(), "failure resolving data"), putErr.Error())
+		}
 	}()
 
 	// Don't attempt anything until we've started attempting to write to S3

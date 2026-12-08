@@ -154,11 +154,11 @@ func (s *PgxNotifySuite) TestNotificationsNormal() {
 			case i := <-data:
 				switch m := i.(type) {
 				case *testNotification:
-					s.Require().Equal("test-notification", m.Val)
+					s.Equal("test-notification", m.Val)
 					count1++
 				case *testNotificationAlt:
-					s.Require().Equal(uint64(999), m.Val)
-					s.Require().Equal([]string{
+					s.Equal(uint64(999), m.Val)
+					s.Equal([]string{
 						"New York City",
 						"Minneapolis",
 						"Green Bay",
@@ -176,7 +176,8 @@ func (s *PgxNotifySuite) TestNotificationsNormal() {
 				}
 			case e := <-errs:
 				slog.Error("error received", "error", e)
-				s.T().FailNow()
+				s.Fail("error received", e)
+				return
 			}
 		}
 	}()
@@ -246,11 +247,12 @@ func (s *PgxNotifySuite) TestNotificationsNormal() {
 		for {
 			select {
 			case i := <-data:
-				s.Require().Equal("second-test", i.(*testNotification).Val)
+				s.Equal("second-test", i.(*testNotification).Val)
 				return
 			case e := <-errs:
 				slog.Error("error received", "error", e)
-				s.T().FailNow()
+				s.Fail("error received", e)
+				return
 			}
 		}
 	}()
@@ -342,7 +344,8 @@ func (s *PgxNotifySuite) TestNotificationsErrors() {
 			select {
 			case <-data:
 				slog.Error("unexpected good data")
-				s.T().FailNow()
+				s.Fail("unexpected good data")
+				return
 			case e := <-errs:
 				errStr := e.Error()
 				switch {
@@ -423,14 +426,15 @@ func (s *PgxNotifySuite) TestNotificationsBlock() {
 		for {
 			select {
 			case i := <-data:
-				s.Require().Equal("test-notification", i.(*testNotification).Val)
+				s.Equal("test-notification", i.(*testNotification).Val)
 				count++
 				if count == 100 {
 					return
 				}
 			case e := <-errs:
 				slog.Error("error received", "error", e)
-				s.T().FailNow()
+				s.Fail("error received", e)
+				return
 			}
 		}
 	}()

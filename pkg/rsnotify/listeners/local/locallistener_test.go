@@ -107,11 +107,12 @@ func (s *LocalNotifySuite) TestNotifications() {
 		for {
 			select {
 			case i := <-data:
-				s.Require().Equal("second-test", i.(*listener.TestNotification).Val)
+				s.Equal("second-test", i.(*listener.TestNotification).Val)
 				return
 			case e := <-errs:
 				slog.Error("error received", "error", e)
-				s.T().FailNow()
+				s.Fail("error received", e)
+				return
 			}
 		}
 	}()
@@ -123,11 +124,12 @@ func (s *LocalNotifySuite) TestNotifications() {
 		for {
 			select {
 			case i := <-data2:
-				s.Require().Equal("second-test-bb", i.(*listener.TestNotification).Val)
+				s.Equal("second-test-bb", i.(*listener.TestNotification).Val)
 				return
 			case e := <-errs2:
 				slog.Error("error received", "error", e)
-				s.T().FailNow()
+				s.Fail("error received", e)
+				return
 			}
 		}
 	}()

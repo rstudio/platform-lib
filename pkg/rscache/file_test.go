@@ -352,9 +352,9 @@ func (s *FileCacheSuite) TestHeadResolveStillMissing() {
 
 	testDone := make(chan struct{})
 	go func() {
+		defer close(testDone)
 		_, _, err := st.Head(context.Background(), spec)
-		s.Require().EqualError(err, "error: FileCache reported address 'two' complete, but item was not found in cache")
-		close(testDone)
+		s.EqualError(err, "error: FileCache reported address 'two' complete, but item was not found in cache")
 	}()
 
 	go func() {
@@ -391,11 +391,11 @@ func (s *FileCacheSuite) TestHeadResolveSuccess() {
 
 	testDone := make(chan struct{})
 	go func() {
+		defer close(testDone)
 		sz, ts, err := st.Head(context.Background(), spec)
-		s.Require().NoError(err)
-		s.Require().Equal(int64(6), sz)
-		s.Require().Equal(now.Unix(), ts.Unix())
-		close(testDone)
+		s.NoError(err)
+		s.Equal(int64(6), sz)
+		s.Equal(now.Unix(), ts.Unix())
 	}()
 
 	go func() {
@@ -432,11 +432,11 @@ func (s *FileCacheSuite) TestHeadResolveOkDuplicateResolver() {
 
 	testDone := make(chan struct{})
 	go func() {
+		defer close(testDone)
 		sz, ts, err := st.Head(context.Background(), spec)
-		s.Require().NoError(err)
-		s.Require().Equal(int64(6), sz)
-		s.Require().Equal(now.Unix(), ts.Unix())
-		close(testDone)
+		s.NoError(err)
+		s.Equal(int64(6), sz)
+		s.Equal(now.Unix(), ts.Unix())
 	}()
 
 	go func() {
@@ -625,9 +625,9 @@ func (s *FileCacheSuite) TestGetResolveStillMissing() {
 
 	testDone := make(chan struct{})
 	go func() {
+		defer close(testDone)
 		_, err := st.Get(context.Background(), spec).AsReader()
-		s.Require().EqualError(err, "error: FileCache reported address 'two' complete, but item was not found in cache")
-		close(testDone)
+		s.EqualError(err, "error: FileCache reported address 'two' complete, but item was not found in cache")
 	}()
 
 	go func() {
@@ -663,11 +663,13 @@ func (s *FileCacheSuite) TestGetResolveSuccess() {
 
 	testDone := make(chan struct{})
 	go func() {
+		defer close(testDone)
 		reader, err := st.Get(context.Background(), spec).AsReader()
-		s.Require().NoError(err)
+		if !s.NoError(err) {
+			return
+		}
 		defer reader.Close()
-		s.Require().Same(f, reader)
-		close(testDone)
+		s.Same(f, reader)
 	}()
 
 	go func() {
@@ -702,11 +704,13 @@ func (s *FileCacheSuite) TestGetResolveOkDuplicateResolver() {
 
 	testDone := make(chan struct{})
 	go func() {
+		defer close(testDone)
 		reader, err := st.Get(context.Background(), spec).AsReader()
-		s.Require().NoError(err)
+		if !s.NoError(err) {
+			return
+		}
 		defer reader.Close()
-		s.Require().Same(f, reader)
-		close(testDone)
+		s.Same(f, reader)
 	}()
 
 	go func() {

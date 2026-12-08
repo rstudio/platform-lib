@@ -64,7 +64,7 @@ func (s *LocalLeaderSuite) TestLead() {
 	go func() {
 		defer close(done)
 		err := sl.Lead()
-		s.Require().NoError(err)
+		s.NoError(err)
 	}()
 
 	// Wait for verify channel to be ready

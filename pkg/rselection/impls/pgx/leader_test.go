@@ -154,8 +154,8 @@ func (s *LeaderSuite) TestLeaderLeadStartStopSelfAware() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		err = leader.Lead(context.Background())
-		s.Require().NoError(err)
+		leadErr := leader.Lead(context.Background())
+		s.NoError(leadErr)
 	}()
 
 	// Should have sent one ping
@@ -303,11 +303,14 @@ func (s *LeaderSuite) TestLeaderLeadInternal() {
 	}
 	msgBytes, err = json.Marshal(nodesReq)
 	s.Require().NoError(err)
+	notifyDone := make(chan struct{})
 	go func() {
-		err = realNotifier.Notify(ctx, channel+"_leader", msgBytes)
-		s.Require().NoError(err)
+		defer close(notifyDone)
+		notifyErr := realNotifier.Notify(ctx, channel+"_leader", msgBytes)
+		s.NoError(notifyErr)
 	}()
 	<-nWait
+	<-notifyDone
 	s.Require().Len(fakeNotifier.messages(), 5)
 	// We're not guaranteed on the sort order of the nodes in the response, so simply
 	// check for the guid and length.

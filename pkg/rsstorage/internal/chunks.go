@@ -145,6 +145,12 @@ func (w *DefaultChunkUtils) WriteChunked(
 		// loop stops receiving from it, because a closed channel is always
 		// ready and the loop would spin.
 		resolverCh := resolverErrs
+		// The chunk writer closes results when it exits, including after an error.
+		// A receive from the closed channel is not a written chunk, so this
+		// loop stops receiving from it. Then the loop does not send a
+		// notification for a chunk that does not exist, and it receives the
+		// error of the writer from errs.
+		resultsCh := results
 		for {
 			select {
 			case resolveErr, ok := <-resolverCh:
@@ -157,7 +163,11 @@ func (w *DefaultChunkUtils) WriteChunked(
 				}
 			case err = <-errs:
 				return err
-			case bytesWritten := <-results:
+			case bytesWritten, ok := <-resultsCh:
+				if !ok {
+					resultsCh = nil
+					continue
+				}
 				chunkCount++
 				// tally up the bytes written so it can be checked later
 				totalBytesWritten += bytesWritten

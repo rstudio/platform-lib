@@ -79,11 +79,11 @@ func (s *NotifierSuite) TestNotify() {
 
 	items, errs, err := plf.Listen()
 	s.Require().NoError(err)
+	b1, err := json.Marshal(ping1)
+	s.Require().NoError(err)
+	b2, err := json.Marshal(ping2)
+	s.Require().NoError(err)
 	go func() {
-		b1, err := json.Marshal(ping1)
-		s.Require().NoError(err)
-		b2, err := json.Marshal(ping2)
-		s.Require().NoError(err)
 		notifier.Notify(ctx, "wrong-channel", b1)
 		notifier.Notify(ctx, channel, b2)
 	}()
