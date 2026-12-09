@@ -6,22 +6,27 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"testing"
 	"time"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/permit"
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/queue"
 )
 
-type QueueGroupRunnerSuite struct{}
-
-var _ = check.Suite(&QueueGroupRunnerSuite{})
-
-func (s *QueueGroupRunnerSuite) SetUpSuite(c *check.C) {
+type QueueGroupRunnerSuite struct {
+	suite.Suite
 }
 
-func (s *QueueGroupRunnerSuite) TearDownSuite(c *check.C) {
+func TestQueueGroupRunnerSuite(t *testing.T) {
+	suite.Run(t, &QueueGroupRunnerSuite{})
+}
+
+func (s *QueueGroupRunnerSuite) SetupSuite() {
+}
+
+func (s *QueueGroupRunnerSuite) TearDownSuite() {
 }
 
 type fakeRunnerProvider struct {
@@ -207,24 +212,24 @@ func runnerCfg(q queue.Queue, provider GroupQueueProvider, matcher TypeMatcher, 
 	}
 }
 
-func (s *QueueGroupRunnerSuite) TestNewRunner(c *check.C) {
+func (s *QueueGroupRunnerSuite) TestNewRunner() {
 	q := &fakeQueue{}
 	provider := &fakeRunnerProvider{}
 	factory := &fakeFactory{}
 	matcher := NewMatcher("type")
 	rec := queue.NewOptionalRecurser(queue.OptionalRecurserConfig{FatalRecurseCheck: false})
 	r := NewQueueGroupRunner(runnerCfg(q, provider, matcher, factory, rec))
-	c.Check(r, check.DeepEquals, &QueueGroupRunner{
+	s.Equal(&QueueGroupRunner{
 		queue:            q,
 		provider:         provider,
 		matcher:          matcher,
 		endRunnerFactory: factory,
 		recurser:         rec,
 		wg:               &sync.WaitGroup{},
-	})
+	}, r)
 }
 
-func (s *QueueGroupRunnerSuite) TestUnmarshal(c *check.C) {
+func (s *QueueGroupRunnerSuite) TestUnmarshal() {
 	q := &fakeQueue{}
 	provider := &fakeRunnerProvider{}
 	factory := &fakeFactory{}
@@ -236,39 +241,42 @@ func (s *QueueGroupRunnerSuite) TestUnmarshal(c *check.C) {
 	// Ok case
 	work := []byte(`{"type":3,"value":"a test"}`)
 	gqj, err := r.unmarshal(work)
-	c.Assert(err, check.IsNil)
-	c.Assert(gqj, check.DeepEquals, &fakeGroup{
+	s.Require().NoError(err)
+	s.Require().Equal(&fakeGroup{
 		TypeVal: 3,
 		Value:   "a test",
-	})
+	}, gqj)
 
 	// Raw unmarshal error
 	work = []byte(`{!`)
 	_, err = r.unmarshal(work)
-	c.Assert(err, check.ErrorMatches, "error unmarshalling raw message.+")
+	s.Require().Error(err)
+	s.Require().Regexp("^error unmarshalling raw message.+$", err.Error())
 
 	// No data type field
 	work = []byte(`{"type-missing":3,"value":"a test"}`)
 	_, err = r.unmarshal(work)
-	c.Assert(err, check.ErrorMatches, "message does not contain data type field type")
+	s.Require().EqualError(err, "message does not contain data type field type")
 
 	// Error unmarshalling message data type
 	work = []byte(`{"type":{"name":"myName"},"value":"a test"}`)
 	_, err = r.unmarshal(work)
-	c.Assert(err, check.ErrorMatches, "error unmarshalling message data type.+")
+	s.Require().Error(err)
+	s.Require().Regexp("^error unmarshalling message data type.+$", err.Error())
 
 	// No matcher for type
 	work = []byte(`{"type":222,"value":"a test"}`)
 	_, err = r.unmarshal(work)
-	c.Assert(err, check.ErrorMatches, "no matcher type found for 222: MissingType error")
+	s.Require().EqualError(err, "no matcher type found for 222: MissingType error")
 
 	// Job unmarshal error
 	work = []byte(`{"type":3,"value":{"json":"object"}}`)
 	_, err = r.unmarshal(work)
-	c.Assert(err, check.ErrorMatches, "error unmarshalling JSON:.+")
+	s.Require().Error(err)
+	s.Require().Regexp("^error unmarshalling JSON:.+$", err.Error())
 }
 
-func (s *QueueGroupRunnerSuite) TestRun(c *check.C) {
+func (s *QueueGroupRunnerSuite) TestRun() {
 	q := &fakeQueue{}
 	p := &fakeRunnerProvider{}
 	factory := &fakeFactory{}
@@ -282,39 +290,40 @@ func (s *QueueGroupRunnerSuite) TestRun(c *check.C) {
 		Work: []byte(`{!`),
 	}
 	err := r.Run(ctx, work)
-	c.Assert(err, check.ErrorMatches, "error unmarshalling .*")
+	s.Require().Error(err)
+	s.Require().Regexp("^error unmarshalling .*$", err.Error())
 
 	// Run failure results in cancel, clear, fail
 	p.completeErr = errors.New("complete error")
 	work.Work = []byte(`{"type":3,"value":"something","flag":"START"}`)
 	err = r.Run(ctx, work)
-	c.Assert(err, check.ErrorMatches, "complete error")
+	s.Require().EqualError(err, "complete error")
 
 	// Run failure with cancel error
 	p.cancelErr = errors.New("cancel error")
 	err = r.Run(ctx, work)
-	c.Assert(err, check.ErrorMatches, "cancel error")
+	s.Require().EqualError(err, "cancel error")
 
 	// Run failure with clear error
 	p.cancelErr = nil
 	p.clearErr = errors.New("clear error")
 	err = r.Run(ctx, work)
-	c.Assert(err, check.ErrorMatches, "clear error")
+	s.Require().EqualError(err, "clear error")
 
 	// Run failure with fail error
 	p.clearErr = nil
 	p.failErr = errors.New("fail error")
 	err = r.Run(ctx, work)
-	c.Assert(err, check.ErrorMatches, "fail error")
-	c.Assert(p.failRecordErr, check.ErrorMatches, "complete error")
+	s.Require().EqualError(err, "fail error")
+	s.Require().EqualError(p.failRecordErr, "complete error")
 
 	// Success
 	p.completeErr = nil
 	err = r.Run(ctx, work)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *QueueGroupRunnerSuite) TestRunInternal(c *check.C) {
+func (s *QueueGroupRunnerSuite) TestRunInternal() {
 	q := &fakeQueue{}
 	p := &fakeRunnerProvider{}
 	factory := &fakeFactory{}
@@ -326,93 +335,93 @@ func (s *QueueGroupRunnerSuite) TestRunInternal(c *check.C) {
 	job := &fakeGroup{FlagVal: QueueGroupFlagStart}
 	p.readyErr = errors.New("ready error")
 	err := r.run(ctx, job)
-	c.Assert(err, check.ErrorMatches, "ready error")
+	s.Require().EqualError(err, "ready error")
 
 	// Error on provider begin
 	p.readyErr = nil
 	p.beginErr = errors.New("begin error")
 	err = r.run(ctx, job)
-	c.Assert(err, check.ErrorMatches, "begin error")
+	s.Require().EqualError(err, "begin error")
 
 	// Error on provider completion check
 	p.beginErr = nil
 	p.completeErr = errors.New("complete error")
 	err = r.run(ctx, job)
-	c.Assert(err, check.ErrorMatches, "complete error")
+	s.Require().EqualError(err, "complete error")
 
 	// Error on push
 	p.completeErr = nil
 	q.result = errors.New("push error")
 	err = r.run(ctx, job)
-	c.Assert(err, check.ErrorMatches, "push error")
+	s.Require().EqualError(err, "push error")
 
 	// Error on cancelled push
 	p.completeResult = true
 	err = r.run(ctx, job)
-	c.Assert(err, check.ErrorMatches, "push error")
+	s.Require().EqualError(err, "push error")
 
 	// Error on provider cancel
 	q.result = nil
 	job.FlagVal = QueueGroupFlagCancel
 	p.cancelErr = errors.New("cancel error")
 	err = r.run(ctx, job)
-	c.Assert(err, check.ErrorMatches, "cancel error")
+	s.Require().EqualError(err, "cancel error")
 
 	// Error on provider clear after cancel
 	p.cancelErr = nil
 	p.clearErr = errors.New("clear error")
 	err = r.run(ctx, job)
-	c.Assert(err, check.ErrorMatches, "clear error")
+	s.Require().EqualError(err, "clear error")
 
 	// Error on retrieving end runner
 	p.clearErr = nil
 	job.FlagVal = QueueGroupFlagEnd
 	factory.getErr = errors.New("get runner error")
 	err = r.run(ctx, job)
-	c.Assert(err, check.ErrorMatches, "get runner error")
+	s.Require().EqualError(err, "get runner error")
 
 	// Error on running end work
 	factory.getErr = nil
 	factory.get = &fakeRunner{err: errors.New("runner run error")}
 	err = r.run(ctx, job)
-	c.Assert(err, check.ErrorMatches, "runner run error")
+	s.Require().EqualError(err, "runner run error")
 
 	// Error on provider abort
 	factory.get = &fakeRunner{}
 	p.abortErr = errors.New("abort error")
 	job.FlagVal = QueueGroupFlagAbort
 	err = r.run(ctx, job)
-	c.Assert(err, check.ErrorMatches, "abort error")
+	s.Require().EqualError(err, "abort error")
 
 	// Success
 	job.FlagVal = QueueGroupFlagStart
 	p.abortErr = nil
 	err = r.run(ctx, job)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	job.FlagVal = QueueGroupFlagCancel
 	err = r.run(ctx, job)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	job.FlagVal = QueueGroupFlagAbort
 	err = r.run(ctx, job)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	job.FlagVal = QueueGroupFlagEnd
 	err = r.run(ctx, job)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *QueueGroupRunnerSuite) TestStop(c *check.C) {
+func (s *QueueGroupRunnerSuite) TestStop() {
 	r := &QueueGroupRunner{
 		wg: &sync.WaitGroup{},
 	}
 
 	// Nothing waiting
 	err := r.Stop(time.Millisecond * 100)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Timeout
 	r.wg.Add(1)
 	err = r.Stop(time.Millisecond * 1)
-	c.Assert(err, check.DeepEquals, ErrQueueGroupStopTimeout)
+	s.Require().Equal(ErrQueueGroupStopTimeout, err)
 
 	// Wait
 	go func() {
@@ -420,5 +429,5 @@ func (s *QueueGroupRunnerSuite) TestStop(c *check.C) {
 		time.Sleep(time.Millisecond * 10)
 	}()
 	err = r.Stop(time.Millisecond * 500)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }

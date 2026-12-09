@@ -9,8 +9,6 @@ import (
 	"os"
 	"time"
 
-	"gopkg.in/check.v1"
-
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/types"
 )
 
@@ -50,27 +48,6 @@ func (d *DummyWaiterNotifier) Notify(ctx context.Context, c *types.ChunkNotifica
 	default:
 	}
 	return nil
-}
-
-type timeEquals struct {
-	*check.CheckerInfo
-}
-
-// TimeEquals is a checker that uses time.Time.Equal to compare time.Time objects.
-var TimeEquals check.Checker = &timeEquals{
-	&check.CheckerInfo{Name: "TimeEquals", Params: []string{"obtained", "expected"}},
-}
-
-func (checker *timeEquals) Check(params []interface{}, names []string) (result bool, error string) {
-	if obtained, ok := params[0].(time.Time); !ok {
-		return false, "obtained is not a time.Time"
-	} else if expected, ok := params[1].(time.Time); !ok {
-		return false, "expected is not a time.Time"
-	} else {
-		// We cannot do a DeepEquals on Time because Time is not
-		// comparable through reflection.
-		return obtained.Unix() == expected.Unix(), ""
-	}
 }
 
 // TempDirHelper helps tests create and destroy temporary directories.

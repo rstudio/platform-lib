@@ -7,21 +7,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/queue"
-	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/utils"
-	"gopkg.in/check.v1"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
-type RunnerFactorySuite struct{}
-
-var _ = check.Suite(&RunnerFactorySuite{})
-
-func (s *RunnerFactorySuite) SetUpSuite(c *check.C) {
+type RunnerFactorySuite struct {
+	suite.Suite
 }
 
-func (s *RunnerFactorySuite) TearDownSuite(c *check.C) {
+func TestRunnerFactorySuite(t *testing.T) {
+	suite.Run(t, &RunnerFactorySuite{})
+}
+
+func (s *RunnerFactorySuite) SetupSuite() {
+}
+
+func (s *RunnerFactorySuite) TearDownSuite() {
 }
 
 type FakeRunnerOne struct {
@@ -53,32 +55,32 @@ func (f *FakeRunnerTwo) Accepting() bool {
 	return f.accepting
 }
 
-func (s *RunnerFactorySuite) TestNewRunner(c *check.C) {
+func (s *RunnerFactorySuite) TestNewRunner() {
 	ctx := context.Background()
 	types := &queue.DefaultQueueSupportedTypes{}
 	r := NewRunnerFactory(RunnerFactoryConfig{SupportedTypes: types})
-	c.Check(r, check.DeepEquals, &RunnerFactory{
+	s.Equal(&RunnerFactory{
 		runners: make(map[uint64]queue.WorkRunner),
 		types:   types,
-	})
+	}, r)
 
 	// Add two runners
 	fr1 := &FakeRunnerOne{}
 	fr2 := &FakeRunnerTwo{}
 	r.Add(0, fr1)
 	r.Add(1, fr2)
-	c.Check(r.runners, check.HasLen, 2)
-	c.Check(fr1.ran, check.Equals, false)
-	c.Check(fr2.ran, check.Equals, false)
+	s.Len(r.runners, 2)
+	s.False(fr1.ran)
+	s.False(fr2.ran)
 
 	// Run something with the first runner
 	err := r.Run(ctx, queue.RecursableWork{
 		Work:     []byte{},
 		WorkType: 0,
 	})
-	c.Assert(err, check.IsNil)
-	c.Check(fr1.ran, check.Equals, true)
-	c.Check(fr2.ran, check.Equals, false)
+	s.Require().NoError(err)
+	s.True(fr1.ran)
+	s.False(fr2.ran)
 
 	// Run something with the second runner
 	fr1.ran = false
@@ -86,25 +88,25 @@ func (s *RunnerFactorySuite) TestNewRunner(c *check.C) {
 		Work:     []byte{},
 		WorkType: 1,
 	})
-	c.Assert(err, check.IsNil)
-	c.Check(fr1.ran, check.Equals, false)
-	c.Check(fr2.ran, check.Equals, true)
+	s.Require().NoError(err)
+	s.False(fr1.ran)
+	s.True(fr2.ran)
 
 	// Try to run something invalid
 	err = r.Run(ctx, queue.RecursableWork{
 		Work:     []byte{},
 		WorkType: 2,
 	})
-	c.Assert(err, check.ErrorMatches, "invalid work type 2")
+	s.Require().EqualError(err, "invalid work type 2")
 }
 
-func (s *RunnerFactorySuite) TestRunnerConditional(c *check.C) {
+func (s *RunnerFactorySuite) TestRunnerConditional() {
 	types := &queue.DefaultQueueSupportedTypes{}
 	r := NewRunnerFactory(RunnerFactoryConfig{SupportedTypes: types})
-	c.Check(r, check.DeepEquals, &RunnerFactory{
+	s.Equal(&RunnerFactory{
 		runners: make(map[uint64]queue.WorkRunner),
 		types:   types,
-	})
+	}, r)
 
 	yes := func() bool {
 		return true
@@ -118,30 +120,30 @@ func (s *RunnerFactorySuite) TestRunnerConditional(c *check.C) {
 	fr2 := &FakeRunnerTwo{}
 	r.AddConditional(0, yes, fr1)
 	r.AddConditional(1, no, fr2)
-	c.Check(r.runners, check.HasLen, 2)
-	c.Check(r.types.Enabled(), check.DeepEquals, []uint64{0})
+	s.Len(r.runners, 2)
+	s.Equal([]uint64{0}, r.types.Enabled())
 }
 
-func (s *RunnerFactorySuite) TestStop(c *check.C) {
+func (s *RunnerFactorySuite) TestStop() {
 	types := &queue.DefaultQueueSupportedTypes{}
 	r := NewRunnerFactory(RunnerFactoryConfig{SupportedTypes: types})
-	c.Check(r, check.DeepEquals, &RunnerFactory{
+	s.Equal(&RunnerFactory{
 		runners: make(map[uint64]queue.WorkRunner),
 		types:   types,
-	})
+	}, r)
 
 	// Add two runners
 	fr1 := &FakeRunnerOne{}
 	fr2 := &FakeRunnerTwo{}
 	r.Add(6, fr1)
 	r.Add(1, fr2)
-	c.Check(r.runners, check.HasLen, 2)
+	s.Len(r.runners, 2)
 
-	c.Check(r.types.Enabled(), utils.SliceEquivalent, []uint64{6, 1})
+	s.ElementsMatch([]uint64{6, 1}, r.types.Enabled())
 
 	// No errors
-	c.Assert(r.Stop(time.Millisecond*100), check.IsNil)
-	c.Check(r.types.Enabled(), check.DeepEquals, []uint64{})
+	s.Require().Nil(r.Stop(time.Millisecond * 100))
+	s.Equal([]uint64{}, r.types.Enabled())
 
 	// Error
 	//fr2.stop = errors.New("stop error")

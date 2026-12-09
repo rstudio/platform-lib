@@ -8,20 +8,25 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/fortytw2/leaktest"
 	"github.com/jarcoal/httpmock"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-type MetaTestSuite struct{}
+type MetaTestSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&MetaTestSuite{})
+func TestMetaTestSuite(t *testing.T) {
+	suite.Run(t, &MetaTestSuite{})
+}
 
-func (s *MetaTestSuite) TestBucketDirs(c *check.C) {
+func (s *MetaTestSuite) TestBucketDirs() {
 	client := http.Client{}
 	s3Client := s3.New(
 		s3.Options{
@@ -52,16 +57,16 @@ func (s *MetaTestSuite) TestBucketDirs(c *check.C) {
 
 	ctx := context.Background()
 	dirs, err := awsOps.BucketDirs(ctx, "no-sync", "bin/")
-	c.Assert(err, check.NotNil)
-	c.Assert(dirs, check.IsNil)
-	c.Assert(strings.Contains(err.Error(), "StatusCode: 404"), check.Equals, true)
+	s.Require().Error(err)
+	s.Require().Nil(dirs)
+	s.Require().True(strings.Contains(err.Error(), "StatusCode: 404"))
 
 	dirs, err = awsOps.BucketDirs(ctx, "sync", "bin/")
-	c.Assert(err, check.IsNil)
-	c.Check(dirs, check.DeepEquals, []string{"3.4-xenial", "3.5-xenial"})
+	s.Require().NoError(err)
+	s.Equal([]string{"3.4-xenial", "3.5-xenial"}, dirs)
 }
 
-func (s *MetaTestSuite) TestBucketObjects(c *check.C) {
+func (s *MetaTestSuite) TestBucketObjects() {
 	client := http.Client{}
 	s3Client := s3.New(
 		s3.Options{
@@ -98,16 +103,16 @@ func (s *MetaTestSuite) TestBucketObjects(c *check.C) {
 
 	ctx := context.Background()
 	files, err := awsOps.BucketObjects(ctx, "no-sync", "bin/3.5-xenial", 1, false, BinaryReg)
-	c.Assert(err, check.NotNil)
-	c.Assert(strings.Contains(err.Error(), "StatusCode: 404"), check.Equals, true)
-	c.Assert(files, check.IsNil)
+	s.Require().Error(err)
+	s.Require().True(strings.Contains(err.Error(), "StatusCode: 404"))
+	s.Require().Nil(files)
 
 	files, err = awsOps.BucketObjects(ctx, "sync", "bin/3.5-xenial", 1, false, BinaryReg)
-	c.Assert(err, check.IsNil)
-	c.Check(files, check.DeepEquals, []string{"HIJKLMN", "OPQRSTU"})
+	s.Require().NoError(err)
+	s.Equal([]string{"HIJKLMN", "OPQRSTU"}, files)
 }
 
-func (s *MetaTestSuite) TestBucketObjectsMap(c *check.C) {
+func (s *MetaTestSuite) TestBucketObjectsMap() {
 	client := http.Client{}
 	s3Client := s3.New(
 		s3.Options{
@@ -148,16 +153,16 @@ func (s *MetaTestSuite) TestBucketObjectsMap(c *check.C) {
 
 	ctx := context.Background()
 	files, err := awsOps.BucketObjectsETagMap(ctx, "no-sync", "bin/3.5-xenial", 1, false, BinaryReg)
-	c.Assert(err, check.NotNil)
-	c.Assert(strings.Contains(err.Error(), "StatusCode: 404"), check.Equals, true)
-	c.Assert(files, check.IsNil)
+	s.Require().Error(err)
+	s.Require().True(strings.Contains(err.Error(), "StatusCode: 404"))
+	s.Require().Nil(files)
 
 	files, err = awsOps.BucketObjectsETagMap(ctx, "sync", "bin/3.5-xenial", 1, false, BinaryReg)
-	c.Assert(err, check.IsNil)
-	c.Check(files, check.DeepEquals, map[string]string{
+	s.Require().NoError(err)
+	s.Equal(map[string]string{
 		"HIJKLMN": "456",
 		"OPQRSTU": "789",
-	})
+	}, files)
 }
 
 // pagedResponder serves the pages in order. Each page after the first must be
@@ -206,7 +211,7 @@ func newMockedAwsOps() (*DefaultAwsOps, *http.Client) {
 
 const syncBucketURL = "https://sync.s3.us-east-1.amazonaws.com/"
 
-func (s *MetaTestSuite) TestBucketObjectsPaginationNextMarker(c *check.C) {
+func (s *MetaTestSuite) TestBucketObjectsPaginationNextMarker() {
 	awsOps, client := newMockedAwsOps()
 	httpmock.ActivateNonDefault(client)
 	defer httpmock.DeactivateAndReset()
@@ -223,12 +228,12 @@ func (s *MetaTestSuite) TestBucketObjectsPaginationNextMarker(c *check.C) {
 	httpmock.RegisterResponder("GET", syncBucketURL, p.respond)
 
 	files, err := awsOps.BucketObjects(context.Background(), "sync", "", 4, false, BinaryReg)
-	c.Assert(err, check.IsNil)
-	c.Check(files, check.DeepEquals, []string{"a", "b", "c", "d"})
-	c.Check(p.seen, check.DeepEquals, []string{"", "m1", "m2"})
+	s.Require().NoError(err)
+	s.Equal([]string{"a", "b", "c", "d"}, files)
+	s.Equal([]string{"", "m1", "m2"}, p.seen)
 }
 
-func (s *MetaTestSuite) TestBucketObjectsPaginationRecursiveLastKey(c *check.C) {
+func (s *MetaTestSuite) TestBucketObjectsPaginationRecursiveLastKey() {
 	awsOps, client := newMockedAwsOps()
 	httpmock.ActivateNonDefault(client)
 	defer httpmock.DeactivateAndReset()
@@ -245,16 +250,16 @@ func (s *MetaTestSuite) TestBucketObjectsPaginationRecursiveLastKey(c *check.C) 
 	httpmock.RegisterResponder("GET", syncBucketURL, p.respond)
 
 	files, err := awsOps.BucketObjectsETagMap(context.Background(), "sync", "x/", 1, true, BinaryReg)
-	c.Assert(err, check.IsNil)
-	c.Check(files, check.DeepEquals, map[string]string{
+	s.Require().NoError(err)
+	s.Equal(map[string]string{
 		"a":   "etag-x/a.tar.gz",
 		"b":   "etag-x/b.zip",
 		"y/c": "etag-x/y/c.tar.gz",
-	})
-	c.Check(p.seen, check.DeepEquals, []string{"", "x/b.zip"})
+	}, files)
+	s.Equal([]string{"", "x/b.zip"}, p.seen)
 }
 
-func (s *MetaTestSuite) TestBucketObjectsEmptyListing(c *check.C) {
+func (s *MetaTestSuite) TestBucketObjectsEmptyListing() {
 	awsOps, client := newMockedAwsOps()
 	httpmock.ActivateNonDefault(client)
 	defer httpmock.DeactivateAndReset()
@@ -266,14 +271,14 @@ func (s *MetaTestSuite) TestBucketObjectsEmptyListing(c *check.C) {
 	httpmock.RegisterResponder("GET", syncBucketURL, p.respond)
 
 	files, err := awsOps.BucketObjects(context.Background(), "sync", "", 1, true, nil)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	// An empty listing returns an empty slice, not nil.
-	c.Check(files, check.NotNil)
-	c.Check(files, check.HasLen, 0)
-	c.Check(p.seen, check.DeepEquals, []string{""})
+	s.NotNil(files)
+	s.Len(files, 0)
+	s.Equal([]string{""}, p.seen)
 }
 
-func (s *MetaTestSuite) TestBucketObjectsTruncatedWithoutMarker(c *check.C) {
+func (s *MetaTestSuite) TestBucketObjectsTruncatedWithoutMarker() {
 	awsOps, client := newMockedAwsOps()
 	httpmock.ActivateNonDefault(client)
 	defer httpmock.DeactivateAndReset()
@@ -287,12 +292,12 @@ func (s *MetaTestSuite) TestBucketObjectsTruncatedWithoutMarker(c *check.C) {
 	httpmock.RegisterResponder("GET", syncBucketURL, p.respond)
 
 	files, err := awsOps.BucketObjects(context.Background(), "sync", "", 1, true, nil)
-	c.Assert(err, check.ErrorMatches, "error listing objects: truncated page with no marker to continue from")
-	c.Check(files, check.IsNil)
-	c.Check(p.seen, check.DeepEquals, []string{""})
+	s.Require().EqualError(err, "error listing objects: truncated page with no marker to continue from")
+	s.Nil(files)
+	s.Equal([]string{""}, p.seen)
 }
 
-func (s *MetaTestSuite) TestBucketObjectsMarkerDoesNotAdvance(c *check.C) {
+func (s *MetaTestSuite) TestBucketObjectsMarkerDoesNotAdvance() {
 	awsOps, client := newMockedAwsOps()
 	httpmock.ActivateNonDefault(client)
 	defer httpmock.DeactivateAndReset()
@@ -314,12 +319,12 @@ func (s *MetaTestSuite) TestBucketObjectsMarkerDoesNotAdvance(c *check.C) {
 	})
 
 	files, err := awsOps.BucketObjectsETagMap(context.Background(), "sync", "", 1, false, BinaryReg)
-	c.Assert(err, check.ErrorMatches, `error listing objects: marker "m1" did not advance`)
-	c.Check(files, check.IsNil)
-	c.Check(p.seen, check.DeepEquals, []string{"", "m1"})
+	s.Require().EqualError(err, "error listing objects: marker \"m1\" did not advance")
+	s.Nil(files)
+	s.Equal([]string{"", "m1"}, p.seen)
 }
 
-func (s *MetaTestSuite) TestBucketObjectsEmptyNextMarker(c *check.C) {
+func (s *MetaTestSuite) TestBucketObjectsEmptyNextMarker() {
 	awsOps, client := newMockedAwsOps()
 	httpmock.ActivateNonDefault(client)
 	defer httpmock.DeactivateAndReset()
@@ -340,12 +345,12 @@ func (s *MetaTestSuite) TestBucketObjectsEmptyNextMarker(c *check.C) {
 	})
 
 	files, err := awsOps.BucketObjects(context.Background(), "sync", "", 1, false, BinaryReg)
-	c.Assert(err, check.IsNil)
-	c.Check(files, check.DeepEquals, []string{"a", "b", "c"})
-	c.Check(p.seen, check.DeepEquals, []string{"", "b.zip"})
+	s.Require().NoError(err)
+	s.Equal([]string{"a", "b", "c"}, files)
+	s.Equal([]string{"", "b.zip"}, p.seen)
 }
 
-func (s *MetaTestSuite) TestBucketObjectsErrorOnLaterPage(c *check.C) {
+func (s *MetaTestSuite) TestBucketObjectsErrorOnLaterPage() {
 	awsOps, client := newMockedAwsOps()
 	httpmock.ActivateNonDefault(client)
 	defer httpmock.DeactivateAndReset()
@@ -358,13 +363,13 @@ func (s *MetaTestSuite) TestBucketObjectsErrorOnLaterPage(c *check.C) {
 	httpmock.RegisterResponder("GET", syncBucketURL, p.respond)
 
 	files, err := awsOps.BucketObjects(context.Background(), "sync", "", 1, false, BinaryReg)
-	c.Assert(err, check.NotNil)
-	c.Check(strings.Contains(err.Error(), "error listing objects"), check.Equals, true)
-	c.Check(files, check.IsNil)
-	c.Check(p.seen, check.DeepEquals, []string{"", "m1"})
+	s.Require().Error(err)
+	s.True(strings.Contains(err.Error(), "error listing objects"))
+	s.Nil(files)
+	s.Equal([]string{"", "m1"}, p.seen)
 }
 
-func (s *MetaTestSuite) TestEnumerateBucketCancelInCallback(c *check.C) {
+func (s *MetaTestSuite) TestEnumerateBucketCancelInCallback() {
 	awsOps, client := newMockedAwsOps()
 	httpmock.ActivateNonDefault(client)
 	defer httpmock.DeactivateAndReset()
@@ -388,13 +393,13 @@ func (s *MetaTestSuite) TestEnumerateBucketCancelInCallback(c *check.C) {
 		calls++
 		cancel()
 	})
-	c.Assert(errors.Is(err, context.Canceled), check.Equals, true)
-	c.Check(calls, check.Equals, 1)
-	c.Check(p.seen, check.DeepEquals, []string{""})
+	s.Require().True(errors.Is(err, context.Canceled))
+	s.Equal(1, calls)
+	s.Equal([]string{""}, p.seen)
 }
 
-func (s *MetaTestSuite) TestEnumerateBucketCancelNoGoroutineLeak(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *MetaTestSuite) TestEnumerateBucketCancelNoGoroutineLeak() {
+	defer leaktest.Check(s.T())()
 
 	awsOps, client := newMockedAwsOps()
 	httpmock.ActivateNonDefault(client)
@@ -418,11 +423,11 @@ func (s *MetaTestSuite) TestEnumerateBucketCancelNoGoroutineLeak(c *check.C) {
 			cancel()
 		})
 		cancel()
-		c.Assert(errors.Is(err, context.Canceled), check.Equals, true)
+		s.Require().True(errors.Is(err, context.Canceled))
 	}
 }
 
-func (s *MetaTestSuite) TestEnumerateBucketCancelDuringRequest(c *check.C) {
+func (s *MetaTestSuite) TestEnumerateBucketCancelDuringRequest() {
 	awsOps, client := newMockedAwsOps()
 	httpmock.ActivateNonDefault(client)
 	defer httpmock.DeactivateAndReset()
@@ -446,18 +451,18 @@ func (s *MetaTestSuite) TestEnumerateBucketCancelDuringRequest(c *check.C) {
 	})
 
 	files, err := awsOps.BucketObjects(ctx, "sync", "", 1, false, BinaryReg)
-	c.Assert(errors.Is(err, context.Canceled), check.Equals, true)
-	c.Check(files, check.IsNil)
+	s.Require().True(errors.Is(err, context.Canceled))
+	s.Nil(files)
 
 	// The HTTP client can return before the responder finishes, so wait.
 	select {
 	case <-sawCancel:
 	case <-time.After(5 * time.Second):
-		c.Fatal("the request did not see the cancellation")
+		s.T().Fatal("the request did not see the cancellation")
 	}
 }
 
-func (s *MetaTestSuite) TestEnumerateBucketCanceledContext(c *check.C) {
+func (s *MetaTestSuite) TestEnumerateBucketCanceledContext() {
 	awsOps, client := newMockedAwsOps()
 	httpmock.ActivateNonDefault(client)
 	defer httpmock.DeactivateAndReset()
@@ -472,7 +477,7 @@ func (s *MetaTestSuite) TestEnumerateBucketCanceledContext(c *check.C) {
 	cancel()
 
 	files, err := awsOps.BucketObjects(ctx, "sync", "", 1, false, BinaryReg)
-	c.Assert(errors.Is(err, context.Canceled), check.Equals, true)
-	c.Check(files, check.IsNil)
-	c.Check(p.seen, check.HasLen, 0)
+	s.Require().True(errors.Is(err, context.Canceled))
+	s.Nil(files)
+	s.Len(p.seen, 0)
 }

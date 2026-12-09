@@ -3,19 +3,25 @@ package postgrespq
 // Copyright (C) 2025 by Posit Software, PBC.
 
 import (
-	"gopkg.in/check.v1"
+	"testing"
+
+	"github.com/stretchr/testify/suite"
 )
 
-type ListenerFactorySuite struct{}
+type ListenerFactorySuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&ListenerFactorySuite{})
+func TestListenerFactorySuite(t *testing.T) {
+	suite.Run(t, &ListenerFactorySuite{})
+}
 
-func (s *ListenerFactorySuite) TestNewListener(c *check.C) {
+func (s *ListenerFactorySuite) TestNewListener() {
 	fakeFactory := &testFactory{}
 	l3 := NewListenerFactory(ListenerFactoryArgs{
 		Factory: fakeFactory,
 	})
-	c.Check(l3, check.DeepEquals, &ListenerFactory{
+	s.Equal(&ListenerFactory{
 		factory: fakeFactory,
-	})
+	}, l3)
 }

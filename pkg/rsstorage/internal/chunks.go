@@ -17,6 +17,10 @@ import (
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/types"
 )
 
+// errChunkWriteStopped tells writeChunks to stop because WriteChunked has
+// returned. WriteChunked does not receive this error.
+var errChunkWriteStopped = errors.New("chunked write stopped")
+
 type DefaultChunkUtils struct {
 	ChunkSize   uint64
 	Server      rsstorage.StorageServer
@@ -83,24 +87,50 @@ func (w *DefaultChunkUtils) WriteChunked(
 		}
 	}()
 
+	// WriteChunked closes done when it returns. After that, nothing receives
+	// from the channels below. The goroutines stop sending when done is
+	// closed, so that they do not block forever.
+	done := make(chan struct{})
+	writerDone := make(chan struct{})
+
+	// This defer runs before the clean up above. On error, it stops the chunk
+	// writer and waits for it to exit. Then no chunk is written after the
+	// clean up removes the directory.
+	defer func() {
+		close(done)
+		if err != nil {
+			_ = pR.CloseWithError(err)
+		}
+		<-writerDone
+	}()
+
 	// Write all chunks
 	results := make(chan uint64)
 	errs := make(chan error, 1)
-	go w.writeChunks(ctx, numChunks, chunkDir, pR, results, errs)
+	go func() {
+		defer close(writerDone)
+		w.writeChunks(ctx, numChunks, chunkDir, pR, results, errs, done)
+	}()
 
 	// Resolve/get the data we need
 	resolverErrs := make(chan error)
+	sendResolverErr := func(resolverErr error) {
+		select {
+		case resolverErrs <- resolverErr:
+		case <-done:
+		}
+	}
 	go func() {
 		defer close(resolverErrs)
 		defer func(pW *io.PipeWriter) {
 			closeErr := pW.Close()
 			if closeErr != nil {
-				resolverErrs <- closeErr
+				sendResolverErr(closeErr)
 			}
 		}(pW)
 		_, _, resolveErr := resolve(pW)
 		if resolveErr != nil {
-			resolverErrs <- resolveErr
+			sendResolverErr(resolveErr)
 		}
 	}()
 
@@ -111,15 +141,33 @@ func (w *DefaultChunkUtils) WriteChunked(
 
 	// Wait for all results to complete
 	err = func() error {
+		// The resolver closes its error channel when it is done. Then this
+		// loop stops receiving from it, because a closed channel is always
+		// ready and the loop would spin.
+		resolverCh := resolverErrs
+		// The chunk writer closes results when it exits, including after an error.
+		// A receive from the closed channel is not a written chunk, so this
+		// loop stops receiving from it. Then the loop does not send a
+		// notification for a chunk that does not exist, and it receives the
+		// error of the writer from errs.
+		resultsCh := results
 		for {
 			select {
-			case err = <-resolverErrs:
-				if err != nil {
-					return err
+			case resolveErr, ok := <-resolverCh:
+				if !ok {
+					resolverCh = nil
+					continue
+				}
+				if resolveErr != nil {
+					return resolveErr
 				}
 			case err = <-errs:
 				return err
-			case bytesWritten := <-results:
+			case bytesWritten, ok := <-resultsCh:
+				if !ok {
+					resultsCh = nil
+					continue
+				}
 				chunkCount++
 				// tally up the bytes written so it can be checked later
 				totalBytesWritten += bytesWritten
@@ -163,11 +211,18 @@ func (w *DefaultChunkUtils) writeChunks(
 	r *io.PipeReader,
 	results chan uint64,
 	errs chan error,
+	done <-chan struct{},
 ) {
+	sendErr := func(err error) {
+		select {
+		case errs <- err:
+		case <-done:
+		}
+	}
 	defer func(r *io.PipeReader) {
 		err := r.Close()
 		if err != nil {
-			errs <- err
+			sendErr(err)
 		}
 		close(results)
 		close(errs)
@@ -199,11 +254,18 @@ func (w *DefaultChunkUtils) writeChunks(
 
 			// if no error was encountered, report the number of bytes copied so it can be
 			// computed to ensure the download was successful
-			results <- copiedBytes
-			return nil
+			select {
+			case results <- copiedBytes:
+				return nil
+			case <-done:
+				return errChunkWriteStopped
+			}
 		}()
+		if errors.Is(err, errChunkWriteStopped) {
+			return
+		}
 		if err != nil {
-			errs <- err
+			sendErr(err)
 			return
 		}
 	}

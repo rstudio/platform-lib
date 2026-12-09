@@ -5,11 +5,13 @@ package permit
 import (
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-type PermitSuite struct{}
+type PermitSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&PermitSuite{})
-
-func TestPackage(t *testing.T) { check.TestingT(t) }
+func TestPermitSuite(t *testing.T) {
+	suite.Run(t, &PermitSuite{})
+}

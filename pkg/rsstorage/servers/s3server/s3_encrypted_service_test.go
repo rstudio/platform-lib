@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"testing"
 
 	encryptClient "github.com/aws/amazon-s3-encryption-client-go/v3/client"
 	"github.com/aws/amazon-s3-encryption-client-go/v3/materials"
@@ -15,12 +16,17 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/jarcoal/httpmock"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
 )
 
-type S3EncryptedServiceSuite struct{}
+type S3EncryptedServiceSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&S3EncryptedServiceSuite{})
+func TestS3EncryptedServiceSuite(t *testing.T) {
+	suite.Run(t, &S3EncryptedServiceSuite{})
+}
 
 const (
 	// Raw AWS responses generated via aws.LogDebugWithHTTPBody using test objects
@@ -33,7 +39,7 @@ const (
 // through the supplied http.Client for both S3 and KMS so tests can stub
 // responses with httpmock. This mirrors the construction work that callers
 // now perform themselves before handing the client to NewEncryptedS3Wrapper.
-func newTestEncryptedClient(c *check.C, httpClient *http.Client) *encryptClient.S3EncryptionClientV3 {
+func newTestEncryptedClient(t *testing.T, httpClient *http.Client) *encryptClient.S3EncryptionClientV3 {
 	s3Client := s3.New(s3.Options{
 		Region:      "us-east-1",
 		Credentials: aws.AnonymousCredentials{},
@@ -45,17 +51,17 @@ func newTestEncryptedClient(c *check.C, httpClient *http.Client) *encryptClient.
 		HTTPClient:  httpClient,
 	})
 	cmm, err := materials.NewCryptographicMaterialsManager(materials.NewKmsKeyring(kmsClient, testKeyID))
-	c.Assert(err, check.IsNil)
+	require.NoError(t, err)
 	client, err := encryptClient.New(s3Client, cmm)
-	c.Assert(err, check.IsNil)
+	require.NoError(t, err)
 	return client
 }
 
-func (s *S3EncryptedServiceSuite) TestUpload(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestUpload() {
 	ctx := context.Background()
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
 
@@ -78,13 +84,13 @@ func (s *S3EncryptedServiceSuite) TestUpload(c *check.C) {
 	}
 
 	_, err = s3Service.Upload(ctx, input)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *S3EncryptedServiceSuite) TestGetObject(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestGetObject() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -95,7 +101,7 @@ func (s *S3EncryptedServiceSuite) TestGetObject(c *check.C) {
 	httpmock.RegisterResponder(http.MethodGet, `https://tyler-s3-test.s3.us-east-1.amazonaws.com/test.txt`,
 		func(req *http.Request) (*http.Response, error) {
 			b, err := os.ReadFile("./testdata/test.txt")
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 
 			res := httpmock.NewBytesResponse(http.StatusOK, b)
 			res.Header.Add("x-amz-meta-x-amz-tag-len", "128")
@@ -119,29 +125,29 @@ func (s *S3EncryptedServiceSuite) TestGetObject(c *check.C) {
 	}
 
 	out, err := s3Service.GetObject(context.Background(), input)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	b, err := io.ReadAll(out.Body)
-	c.Assert(err, check.IsNil)
-	c.Check(string(b), check.Equals, "test")
+	s.Require().NoError(err)
+	s.Equal("test", string(b))
 }
 
-func (s *S3EncryptedServiceSuite) TestNewEncryptedS3WrapperNilClient(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestNewEncryptedS3WrapperNilClient() {
 	_, err := NewEncryptedS3Wrapper(nil)
-	c.Assert(err, check.NotNil)
-	c.Assert(err.Error(), check.Equals, "unable to create S3 encrypted wrapper, S3 client is nil")
+	s.Require().Error(err)
+	s.Require().Equal("unable to create S3 encrypted wrapper, S3 client is nil", err.Error())
 }
 
-func (s *S3EncryptedServiceSuite) TestKmsEncrypted(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestKmsEncrypted() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
-	c.Assert(s3Service.KmsEncrypted(), check.Equals, true)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
+	s.Require().True(s3Service.KmsEncrypted())
 }
 
-func (s *S3EncryptedServiceSuite) TestCreateBucket(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestCreateBucket() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -151,13 +157,13 @@ func (s *S3EncryptedServiceSuite) TestCreateBucket(c *check.C) {
 
 	bucket := "test-bucket"
 	_, err = s3Service.CreateBucket(context.Background(), &s3.CreateBucketInput{Bucket: &bucket})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *S3EncryptedServiceSuite) TestDeleteBucket(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestDeleteBucket() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -167,13 +173,13 @@ func (s *S3EncryptedServiceSuite) TestDeleteBucket(c *check.C) {
 
 	bucket := "test-bucket"
 	_, err = s3Service.DeleteBucket(context.Background(), &s3.DeleteBucketInput{Bucket: &bucket})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *S3EncryptedServiceSuite) TestHeadObject(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestHeadObject() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -184,13 +190,13 @@ func (s *S3EncryptedServiceSuite) TestHeadObject(c *check.C) {
 	bucket := "test-bucket"
 	key := "test-key"
 	_, err = s3Service.HeadObject(context.Background(), &s3.HeadObjectInput{Bucket: &bucket, Key: &key})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *S3EncryptedServiceSuite) TestDeleteObject(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestDeleteObject() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -201,13 +207,13 @@ func (s *S3EncryptedServiceSuite) TestDeleteObject(c *check.C) {
 	bucket := "test-bucket"
 	key := "test-key"
 	_, err = s3Service.DeleteObject(context.Background(), &s3.DeleteObjectInput{Bucket: &bucket, Key: &key})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *S3EncryptedServiceSuite) TestCopyObject(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestCopyObject() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -219,13 +225,13 @@ func (s *S3EncryptedServiceSuite) TestCopyObject(c *check.C) {
 		httpmock.NewStringResponder(http.StatusOK, `<CopyObjectResult><ETag>"etag"</ETag></CopyObjectResult>`))
 
 	_, err = s3Service.CopyObject(context.Background(), "source-bucket", "source-key", "dest-bucket", "dest-key")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *S3EncryptedServiceSuite) TestCopyObjectHeadError(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestCopyObjectHeadError() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -234,14 +240,14 @@ func (s *S3EncryptedServiceSuite) TestCopyObjectHeadError(c *check.C) {
 		httpmock.NewStringResponder(http.StatusNotFound, ``))
 
 	_, err = s3Service.CopyObject(context.Background(), "source-bucket", "source-key", "dest-bucket", "dest-key")
-	c.Assert(err, check.NotNil)
-	c.Assert(err.Error(), check.Matches, ".*HEAD for an S3 object.*")
+	s.Require().Error(err)
+	s.Require().Contains(err.Error(), "HEAD for an S3 object")
 }
 
-func (s *S3EncryptedServiceSuite) TestMoveObject(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestMoveObject() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -256,13 +262,13 @@ func (s *S3EncryptedServiceSuite) TestMoveObject(c *check.C) {
 		httpmock.NewStringResponder(http.StatusNoContent, ``))
 
 	_, err = s3Service.MoveObject(context.Background(), "source-bucket", "source-key", "dest-bucket", "dest-key")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *S3EncryptedServiceSuite) TestMoveObjectHeadError(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestMoveObjectHeadError() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -271,14 +277,14 @@ func (s *S3EncryptedServiceSuite) TestMoveObjectHeadError(c *check.C) {
 		httpmock.NewStringResponder(http.StatusNotFound, ``))
 
 	_, err = s3Service.MoveObject(context.Background(), "source-bucket", "source-key", "dest-bucket", "dest-key")
-	c.Assert(err, check.NotNil)
-	c.Assert(err.Error(), check.Matches, ".*HEAD for an S3 object.*")
+	s.Require().Error(err)
+	s.Require().Contains(err.Error(), "HEAD for an S3 object")
 }
 
-func (s *S3EncryptedServiceSuite) TestMoveObjectCopyError(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestMoveObjectCopyError() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -290,14 +296,14 @@ func (s *S3EncryptedServiceSuite) TestMoveObjectCopyError(c *check.C) {
 		httpmock.NewStringResponder(http.StatusForbidden, ``))
 
 	_, err = s3Service.MoveObject(context.Background(), "source-bucket", "source-key", "dest-bucket", "dest-key")
-	c.Assert(err, check.NotNil)
-	c.Assert(err.Error(), check.Matches, ".*moving an S3 object.*")
+	s.Require().Error(err)
+	s.Require().Contains(err.Error(), "moving an S3 object")
 }
 
-func (s *S3EncryptedServiceSuite) TestMoveObjectDeleteError(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestMoveObjectDeleteError() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -312,14 +318,14 @@ func (s *S3EncryptedServiceSuite) TestMoveObjectDeleteError(c *check.C) {
 		httpmock.NewStringResponder(http.StatusForbidden, ``))
 
 	_, err = s3Service.MoveObject(context.Background(), "source-bucket", "source-key", "dest-bucket", "dest-key")
-	c.Assert(err, check.NotNil)
-	c.Assert(err.Error(), check.Matches, ".*deleting source object after move.*")
+	s.Require().Error(err)
+	s.Require().Contains(err.Error(), "deleting source object after move")
 }
 
-func (s *S3EncryptedServiceSuite) TestListObjects(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestListObjects() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -340,19 +346,19 @@ func (s *S3EncryptedServiceSuite) TestListObjects(c *check.C) {
 	bucket := "test-bucket"
 	prefix := "test-prefix"
 	result, err := s3Service.ListObjects(context.Background(), &s3.ListObjectsV2Input{Bucket: &bucket, Prefix: &prefix})
-	c.Assert(err, check.IsNil)
-	c.Assert(len(result.Contents), check.Equals, 2)
-	c.Assert(*result.Contents[0].Key, check.Equals, "test-prefix/file1.txt")
-	c.Assert(*result.Contents[1].Key, check.Equals, "test-prefix/file2.txt")
+	s.Require().NoError(err)
+	s.Require().Len(result.Contents, 2)
+	s.Require().Equal("test-prefix/file1.txt", *result.Contents[0].Key)
+	s.Require().Equal("test-prefix/file2.txt", *result.Contents[1].Key)
 }
 
 // Check on a KMS-encrypted object reads the unencrypted size from the object
 // metadata. The response sends the header in mixed case, as S3 may, so this
 // covers how the AWS SDK normalizes metadata keys.
-func (s *S3EncryptedServiceSuite) TestCheckReadsUnencryptedLength(c *check.C) {
+func (s *S3EncryptedServiceSuite) TestCheckReadsUnencryptedLength() {
 	client := http.Client{}
-	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(c, &client))
-	c.Assert(err, check.IsNil)
+	s3Service, err := NewEncryptedS3Wrapper(newTestEncryptedClient(s.T(), &client))
+	s.Require().NoError(err)
 
 	httpmock.ActivateNonDefault(&client)
 	defer httpmock.DeactivateAndReset()
@@ -373,8 +379,8 @@ func (s *S3EncryptedServiceSuite) TestCheckReadsUnencryptedLength(c *check.C) {
 	})
 
 	ok, chunked, sz, _, err := server.Check(context.Background(), "dir", "test.txt")
-	c.Assert(err, check.IsNil)
-	c.Assert(ok, check.Equals, true)
-	c.Assert(chunked, check.IsNil)
-	c.Assert(sz, check.Equals, int64(4))
+	s.Require().NoError(err)
+	s.Require().True(ok)
+	s.Require().Nil(chunked)
+	s.Require().Equal(int64(4), sz)
 }

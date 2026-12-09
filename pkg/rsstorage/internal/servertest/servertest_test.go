@@ -5,11 +5,13 @@ package servertest
 import (
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+type ServerTestSuite struct {
+	suite.Suite
+}
 
-type ServerTestSuite struct{}
-
-var _ = check.Suite(&ServerTestSuite{})
+func TestServerTestSuite(t *testing.T) {
+	suite.Run(t, &ServerTestSuite{})
+}

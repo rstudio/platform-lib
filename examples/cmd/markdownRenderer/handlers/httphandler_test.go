@@ -5,11 +5,13 @@ package handlers
 import (
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+type HandlerSuite struct {
+	suite.Suite
+}
 
-type HandlerSuite struct{}
-
-var _ = check.Suite(&HandlerSuite{})
+func TestHandlerSuite(t *testing.T) {
+	suite.Run(t, &HandlerSuite{})
+}

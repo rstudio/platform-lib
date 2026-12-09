@@ -29,7 +29,8 @@ Run these from the repo root. Go 1.26 and [just](https://github.com/casey/just) 
 | --- | --- |
 | Unit tests, whole repo | `just test` |
 | One package tree | `just test ./pkg/rslog/...` |
-| One gocheck suite, verbose | `just test -v ./pkg/rsnotify/listeners/local/... -check.f=LocalNotifySuite` |
+| One testify suite, verbose | `just test -v ./pkg/rsnotify/listeners/local/... -run TestLocalNotifySuite` |
+| One test method in a suite | `just test -v ./pkg/rsnotify/listeners/local/... -run TestLocalNotifySuite -testify.m TestNewLocalListener` |
 | Skip the test cache | `just test -count 1 ./...` |
 | Integration tests (needs Docker) | `just test-integration` or `just test-integration ./pkg/rsstorage/internal/integration_test/...` |
 | Vet | `just vet` |
@@ -44,17 +45,22 @@ Extra arguments to `just test` go straight to `go test`. `just test` adds `-shor
 The `Platform Lib Pipeline` workflow runs `just lint`, `just vet`, then `just test-integration`. All three must pass.
 
 - `just lint` runs `scripts/fmt-check.sh` (`gofmt -s`), `scripts/header-check.sh` and `scripts/test-wiring.sh`.
+- `scripts/test-wiring.sh` also fails when a `.go` file imports `gopkg.in/check.v1`.
 - Header: line 3 of every `.go` file must match `// Copyright (C) YYYY by RStudio, PBC` or `// Copyright (C) YYYY by Posit Software, PBC`. Existing files put the `package` line first, then a blank line, then the copyright line, then the imports. A file that starts with a `//go:build` line has it on line 1, a blank line 2, and the copyright on line 3. For new files, use `Posit Software, PBC` with the current year, which is the form `.golangci.yml` expects.
-- Test wiring: every package must have a `_test.go` file that calls `check.TestingT(t)` (gocheck) or `suite.Run` (testify). A package with no test file fails the check too, so a new package needs at least one wired test. Every exported `type XxxSuite struct` in a `_test.go` file must be registered once, with `var _ = check.Suite(&XxxSuite{})` or `suite.Run(t, &XxxSuite{})`. Suites with lowercase names are ignored. A suite registered twice, or not at all, fails the check.
+- Test wiring: every package must have a `_test.go` file that calls `suite.Run` (testify). A package with no test file fails the check too, so a new package needs at least one wired test. Every exported `type XxxSuite struct` in a `_test.go` file must be registered once, with `suite.Run(t, &XxxSuite{})`. Suites with lowercase names are ignored. A suite registered twice, or not at all, fails the check.
 - `.golangci.yml` exists (errcheck, govet, staticcheck, goimports and others, with import groups for `github.com/rstudio`), but CI does not run `golangci-lint`. Keep imports grouped the same way anyway.
 - `.editorconfig`: UTF-8, LF line endings, final newline, no trailing whitespace, tabs in Go files, two-space indent in YAML and JSON.
 
 ## Test conventions
 
-- Most tests use `gopkg.in/check.v1` (gocheck). Name the entry point `TestPackage` or similar, for example `func TestPackage(t *testing.T) { check.TestingT(t) }`, and put test methods on a suite struct. A few packages use `testify/suite`. Follow the style of the package you are editing.
+- Tests use `github.com/stretchr/testify`. Do not use `gopkg.in/check.v1` (gocheck).
+- Put test methods on a suite struct that embeds `suite.Suite`. Register each suite with its own function, for example `func TestXxxSuite(t *testing.T) { suite.Run(t, &XxxSuite{}) }`.
+- In a suite method, use `s.Require()` for a check that must stop the test, for example `s.Require().NoError(err)`. Use the methods on `s` for a check that lets the test continue, for example `s.Equal(want, got)`.
+- Name the setup methods `SetupSuite` and `SetupTest`, and the cleanup methods `TearDownTest` and `TearDownSuite`.
 - Tests that need Postgres, MinIO or other services must skip when `testing.Short()` is true, because `just test` runs with `-short`. Example: `c.Skip("... because -short was provided")` in `SetUpSuite`.
 - `pkg/rsstorage/internal/integration_test` and `pkg/rscache/internal/integration_test` run shared tests across several implementations. They live under `internal` so that importers of `pkg/` do not pull in every implementation and its dependencies.
 - Logger mocks for tests are in `pkg/rslog/rslogtest`.
+- Production packages in `pkg/` must not import `gopkg.in/check.v1`, testify or a test-helper package. If they do, every program that uses them links these test libraries.
 
 ## Releases
 

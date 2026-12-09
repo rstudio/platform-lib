@@ -5,21 +5,27 @@ package database
 import (
 	"context"
 	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/groups"
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/permit"
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/queue"
-	"gopkg.in/check.v1"
 )
 
-type GroupQueueSuite struct{}
-
-var _ = check.Suite(&GroupQueueSuite{})
-
-func (s *GroupQueueSuite) SetUpSuite(c *check.C) {
+type GroupQueueSuite struct {
+	suite.Suite
 }
 
-func (s *GroupQueueSuite) TearDownSuite(c *check.C) {
+func TestGroupQueueSuite(t *testing.T) {
+	suite.Run(t, &GroupQueueSuite{})
+}
+
+func (s *GroupQueueSuite) SetupSuite() {
+}
+
+func (s *GroupQueueSuite) TearDownSuite() {
 }
 
 type fakeGroup struct {
@@ -158,17 +164,17 @@ func (s *fakeStore) QueueGroupClear(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (s *GroupQueueSuite) TestNewFactory(c *check.C) {
+func (s *GroupQueueSuite) TestNewFactory() {
 	baseQueue := &fakeQueue{}
 	groupQueue := &fakeQueue{}
 	gf := NewQueueGroupFactory(QueueGroupFactoryConfig{BaseQueue: baseQueue, GroupQueue: groupQueue})
-	c.Check(gf, check.DeepEquals, &DefaultQueueGroupFactory{
+	s.Equal(&DefaultQueueGroupFactory{
 		baseQueue:  baseQueue,
 		groupQueue: groupQueue,
-	})
+	}, gf)
 }
 
-func (s *GroupQueueSuite) TestGetGroup(c *check.C) {
+func (s *GroupQueueSuite) TestGetGroup() {
 	baseQueue := &fakeQueue{}
 	groupQueue := &fakeQueue{}
 	gf := NewQueueGroupFactory(QueueGroupFactoryConfig{BaseQueue: baseQueue, GroupQueue: groupQueue})
@@ -176,16 +182,16 @@ func (s *GroupQueueSuite) TestGetGroup(c *check.C) {
 		flag: groups.QueueGroupFlagStart,
 	}
 	gq := gf.GetGroup(group)
-	c.Assert(gq.Group(), check.DeepEquals, group)
+	s.Require().Equal(group, gq.Group())
 	gq.(*DefaultGroupQueue).group = nil
-	c.Check(gq, check.DeepEquals, &DefaultGroupQueue{
+	s.Equal(&DefaultGroupQueue{
 		BaseQueue:  baseQueue,
 		GroupQueue: groupQueue,
-	})
-	c.Check(gq.BaseQueueName(), check.Equals, "base queue")
+	}, gq)
+	s.Equal("base queue", gq.BaseQueueName())
 }
 
-func (s *GroupQueueSuite) TestNewGroup(c *check.C) {
+func (s *GroupQueueSuite) TestNewGroup() {
 	baseQueue := &fakeQueue{}
 	groupQueue := &fakeQueue{}
 	gf := NewQueueGroupFactory(QueueGroupFactoryConfig{BaseQueue: baseQueue, GroupQueue: groupQueue})
@@ -193,13 +199,13 @@ func (s *GroupQueueSuite) TestNewGroup(c *check.C) {
 		flag: groups.QueueGroupFlagStart,
 	}
 	gq, err := gf.NewGroup(group)
-	c.Assert(err, check.IsNil)
-	c.Check(gq.Group(), check.DeepEquals, group)
+	s.Require().NoError(err)
+	s.Equal(group, gq.Group())
 	gq.(*DefaultGroupQueue).group = nil
-	c.Check(gq, check.DeepEquals, &DefaultGroupQueue{
+	s.Equal(&DefaultGroupQueue{
 		BaseQueue:  baseQueue,
 		GroupQueue: groupQueue,
-	})
+	}, gq)
 }
 
 type work struct {
@@ -210,7 +216,7 @@ func (work) Type() uint64 {
 	return 0
 }
 
-func (s *GroupQueueSuite) TestPush(c *check.C) {
+func (s *GroupQueueSuite) TestPush() {
 	ctx := context.Background()
 	baseQueue := &fakeQueue{
 		queue: make([]queue.Work, 0),
@@ -223,18 +229,18 @@ func (s *GroupQueueSuite) TestPush(c *check.C) {
 		flag: groups.QueueGroupFlagStart,
 	}
 	gq, err := gf.NewGroup(group)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	err = gq.Push(ctx, 0, work{name: "testwork"})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	err = gq.Push(ctx, 0, work{name: "testwork2"})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
-	c.Assert(baseQueue.queue, check.HasLen, 2)
-	c.Assert(groupQueue.queue, check.HasLen, 0)
+	s.Require().Len(baseQueue.queue, 2)
+	s.Require().Len(groupQueue.queue, 0)
 }
 
-func (s *GroupQueueSuite) TestPushErrs(c *check.C) {
+func (s *GroupQueueSuite) TestPushErrs() {
 	baseQueue := &fakeQueue{
 		queue:  make([]queue.Work, 0),
 		result: errors.New("push failed"),
@@ -247,13 +253,13 @@ func (s *GroupQueueSuite) TestPushErrs(c *check.C) {
 	}
 	gf := NewQueueGroupFactory(QueueGroupFactoryConfig{BaseQueue: baseQueue, GroupQueue: groupQueue})
 	gq, err := gf.NewGroup(group)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	err = gq.Push(context.Background(), 0, work{name: "testwork"})
-	c.Assert(err, check.ErrorMatches, "push failed")
+	s.Require().EqualError(err, "push failed")
 }
 
-func (s *GroupQueueSuite) TestStart(c *check.C) {
+func (s *GroupQueueSuite) TestStart() {
 	baseQueue := &fakeQueue{
 		queue: make([]queue.Work, 0),
 	}
@@ -265,16 +271,16 @@ func (s *GroupQueueSuite) TestStart(c *check.C) {
 	}
 	gf := NewQueueGroupFactory(QueueGroupFactoryConfig{BaseQueue: baseQueue, GroupQueue: groupQueue})
 	gq, err := gf.NewGroup(group)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	err = gq.Start(context.Background())
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
-	c.Assert(baseQueue.queue, check.HasLen, 0)
-	c.Assert(groupQueue.queue, check.HasLen, 1)
+	s.Require().Len(baseQueue.queue, 0)
+	s.Require().Len(groupQueue.queue, 1)
 }
 
-func (s *GroupQueueSuite) TestStartErrs(c *check.C) {
+func (s *GroupQueueSuite) TestStartErrs() {
 	baseQueue := &fakeQueue{
 		queue: make([]queue.Work, 0),
 	}
@@ -287,13 +293,13 @@ func (s *GroupQueueSuite) TestStartErrs(c *check.C) {
 	}
 	gf := NewQueueGroupFactory(QueueGroupFactoryConfig{BaseQueue: baseQueue, GroupQueue: groupQueue})
 	gq, err := gf.NewGroup(group)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	err = gq.Start(context.Background())
-	c.Assert(err, check.ErrorMatches, "start push failed")
+	s.Require().EqualError(err, "start push failed")
 }
 
-func (s *GroupQueueSuite) TestSetEndWork(c *check.C) {
+func (s *GroupQueueSuite) TestSetEndWork() {
 	baseQueue := &fakeQueue{
 		queue: make([]queue.Work, 0),
 	}
@@ -305,16 +311,16 @@ func (s *GroupQueueSuite) TestSetEndWork(c *check.C) {
 	}
 	gf := NewQueueGroupFactory(QueueGroupFactoryConfig{BaseQueue: baseQueue, GroupQueue: groupQueue})
 	gq, err := gf.NewGroup(group)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	fe := &fakeEndWork{
 		Name: "test",
 	}
 
 	err = gq.SetEndWork(context.Background(), fe, 3)
-	c.Assert(err, check.IsNil)
-	c.Assert(gq.Group().EndWorkJob(), check.DeepEquals, []byte(`{"name":"test"}`))
-	c.Assert(gq.Group().EndWorkType(), check.Equals, uint8(3))
+	s.Require().NoError(err)
+	s.Require().Equal([]byte(`{"name":"test"}`), gq.Group().EndWorkJob())
+	s.Require().Equal(uint8(3), gq.Group().EndWorkType())
 }
 
 type fakeEndWork struct {

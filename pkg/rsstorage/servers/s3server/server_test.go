@@ -17,18 +17,20 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/fortytw2/leaktest"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/internal/servertest"
 	rtypes "github.com/rstudio/platform-lib/v4/pkg/rsstorage/types"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+type S3StorageServerSuite struct {
+	suite.Suite
+}
 
-type S3StorageServerSuite struct{}
-
-var _ = check.Suite(&S3StorageServerSuite{})
+func TestS3StorageServerSuite(t *testing.T) {
+	suite.Run(t, &S3StorageServerSuite{})
+}
 
 type testReadCloser struct {
 	io.Reader
@@ -197,7 +199,7 @@ func (s *fakeS3) Upload(ctx context.Context, input *s3.PutObjectInput, opFns ...
 	return s.upload, s.uploadErr
 }
 
-func (s *S3StorageServerSuite) TestNew(c *check.C) {
+func (s *S3StorageServerSuite) TestNew() {
 	svc := &fakeS3{}
 	wn := &servertest.DummyWaiterNotifier{}
 	server := NewStorageServer(StorageServerArgs{
@@ -208,21 +210,21 @@ func (s *S3StorageServerSuite) TestNew(c *check.C) {
 		Waiter:    wn,
 		Notifier:  wn,
 	})
-	c.Assert(server.(*StorageServer).copy, check.NotNil)
-	c.Assert(server.(*StorageServer).chunker, check.NotNil)
+	s.Require().NotNil(server.(*StorageServer).copy)
+	s.Require().NotNil(server.(*StorageServer).chunker)
 	server.(*StorageServer).copy = nil
 	server.(*StorageServer).chunker = nil
-	c.Check(server, check.DeepEquals, &StorageServer{
+	s.Equal(&StorageServer{
 		bucket: "test",
 		prefix: "prefix",
 		svc:    svc,
-	})
+	}, server)
 
-	c.Assert(server.Dir(), check.Equals, "s3:test")
-	c.Assert(server.Type(), check.Equals, rsstorage.StorageTypeS3)
+	s.Require().Equal("s3:test", server.Dir())
+	s.Require().Equal(rsstorage.StorageTypeS3, server.Type())
 }
 
-func (s *S3StorageServerSuite) TestCheck(c *check.C) {
+func (s *S3StorageServerSuite) TestCheck() {
 	now := time.Now()
 	svc := &fakeS3{
 		head: &s3.HeadObjectOutput{
@@ -239,30 +241,30 @@ func (s *S3StorageServerSuite) TestCheck(c *check.C) {
 
 	// Ok
 	ok, chunked, sz, mod, err := server.Check(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(chunked, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(45))
-	c.Assert(mod, servertest.TimeEquals, now)
-	c.Assert(ok, check.Equals, true)
-	c.Assert(svc.headRes, check.Equals, "prefix/dir/address")
+	s.Require().NoError(err)
+	s.Require().Nil(chunked)
+	s.Require().Equal(int64(45), sz)
+	s.Require().Equal(now.Unix(), mod.Unix())
+	s.Require().True(ok)
+	s.Require().Equal("prefix/dir/address", svc.headRes)
 
 	// Error
 	svc.headErr = errors.New("head error")
 	ok, chunked, sz, mod, err = server.Check(ctx, "dir", "address")
-	c.Assert(err, check.ErrorMatches, "head error")
-	c.Assert(chunked, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(0))
-	c.Assert(ok, check.Equals, false)
-	c.Assert(mod, check.Equals, time.Time{})
+	s.Require().EqualError(err, "head error")
+	s.Require().Nil(chunked)
+	s.Require().Equal(int64(0), sz)
+	s.Require().False(ok)
+	s.Require().Equal(time.Time{}, mod)
 
 	// Missing
 	svc.headErr = &types.NoSuchKey{}
 	ok, chunked, sz, mod, err = server.Check(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(chunked, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(0))
-	c.Assert(ok, check.Equals, false)
-	c.Assert(mod, check.Equals, time.Time{})
+	s.Require().NoError(err)
+	s.Require().Nil(chunked)
+	s.Require().Equal(int64(0), sz)
+	s.Require().False(ok)
+	s.Require().Equal(time.Time{}, mod)
 
 	// Chunked - error in HeadObject
 	svc.headErr = nil
@@ -273,11 +275,12 @@ func (s *S3StorageServerSuite) TestCheck(c *check.C) {
 		},
 	}
 	ok, chunked, sz, mod, err = server.Check(ctx, "dir", "address")
-	c.Assert(mod, check.Equals, time.Time{})
-	c.Assert(err, check.ErrorMatches, "info.json head error")
-	c.Assert(chunked, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(0))
-	c.Assert(ok, check.Equals, false)
+	s.Require().Equal(time.Time{}, mod)
+	s.Require().Error(err)
+	s.Require().Regexp("^info.json head error$", err.Error())
+	s.Require().Nil(chunked)
+	s.Require().Equal(int64(0), sz)
+	s.Require().False(ok)
 
 	// Chunked - error getting info.json
 	svc.headMap = map[string]HeadResponse{
@@ -292,11 +295,12 @@ func (s *S3StorageServerSuite) TestCheck(c *check.C) {
 		},
 	}
 	ok, chunked, sz, mod, err = server.Check(ctx, "dir", "address")
-	c.Assert(err, check.ErrorMatches, "info.json get error")
-	c.Assert(chunked, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(0))
-	c.Assert(ok, check.Equals, false)
-	c.Assert(mod, check.Equals, time.Time{})
+	s.Require().Error(err)
+	s.Require().Regexp("^info.json get error$", err.Error())
+	s.Require().Nil(chunked)
+	s.Require().Equal(int64(0), sz)
+	s.Require().False(ok)
+	s.Require().Equal(time.Time{}, mod)
 
 	// Chunked - error decoding info.json
 	output := &testReadCloser{Reader: bytes.NewBufferString("bad[{")}
@@ -308,15 +312,15 @@ func (s *S3StorageServerSuite) TestCheck(c *check.C) {
 		},
 	}
 	ok, chunked, sz, mod, err = server.Check(ctx, "dir", "address")
-	c.Assert(err, check.ErrorMatches, "invalid character 'b' looking for beginning of value")
-	c.Assert(chunked, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(0))
-	c.Assert(ok, check.Equals, false)
-	c.Assert(mod, check.Equals, time.Time{})
+	s.Require().EqualError(err, "invalid character 'b' looking for beginning of value")
+	s.Require().Nil(chunked)
+	s.Require().Equal(int64(0), sz)
+	s.Require().False(ok)
+	s.Require().Equal(time.Time{}, mod)
 
 	// Chunked - ok
 	nowbytes, err := now.MarshalJSON()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	info := []byte(fmt.Sprintf(`{"chunk_size":64,"file_size":3232,"num_chunks":15,"complete":true,"mod_time":%s}`, string(nowbytes)))
 	output = &testReadCloser{Reader: bytes.NewBuffer(info)}
 	svc.getMap = map[string]GetResponse{
@@ -327,14 +331,14 @@ func (s *S3StorageServerSuite) TestCheck(c *check.C) {
 		},
 	}
 	ok, chunked, sz, mod, err = server.Check(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(chunked, check.NotNil)
-	c.Assert(sz, check.DeepEquals, int64(3232))
-	c.Assert(ok, check.Equals, true)
-	c.Assert(mod, check.Not(check.Equals), time.Time{})
+	s.Require().NoError(err)
+	s.Require().NotNil(chunked)
+	s.Require().Equal(int64(3232), sz)
+	s.Require().True(ok)
+	s.Require().NotEqual(time.Time{}, mod)
 }
 
-func (s *S3StorageServerSuite) TestGet(c *check.C) {
+func (s *S3StorageServerSuite) TestGet() {
 	output := &testReadCloser{Reader: bytes.NewBufferString("test output")}
 	now := time.Now()
 	svc := &fakeS3{
@@ -352,32 +356,32 @@ func (s *S3StorageServerSuite) TestGet(c *check.C) {
 
 	// Ok
 	rs, ch, sz, mod, ok, err := server.Get(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(rs, check.FitsTypeOf, &testReadCloser{})
-	c.Assert(ch, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(45))
-	c.Assert(mod, servertest.TimeEquals, now)
-	c.Assert(ok, check.Equals, true)
-	c.Assert(svc.got, check.Equals, "prefix/dir/address")
+	s.Require().NoError(err)
+	s.Require().IsType(&testReadCloser{}, rs)
+	s.Require().Nil(ch)
+	s.Require().Equal(int64(45), sz)
+	s.Require().Equal(now.Unix(), mod.Unix())
+	s.Require().True(ok)
+	s.Require().Equal("prefix/dir/address", svc.got)
 
 	// Error
 	svc.getErr = errors.New("get error")
 	rs, _, sz, mod, ok, err = server.Get(ctx, "dir", "address")
-	c.Assert(err, check.ErrorMatches, "get error")
-	c.Assert(rs, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(0))
-	c.Assert(ok, check.Equals, false)
-	c.Assert(mod, check.Equals, time.Time{})
+	s.Require().EqualError(err, "get error")
+	s.Require().Nil(rs)
+	s.Require().Equal(int64(0), sz)
+	s.Require().False(ok)
+	s.Require().Equal(time.Time{}, mod)
 
 	// Missing
 	svc.getErr = &types.NoSuchKey{}
 	svc.headErr = &types.NoSuchKey{}
 	rs, _, sz, mod, ok, err = server.Get(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(rs, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(0))
-	c.Assert(ok, check.Equals, false)
-	c.Assert(mod, check.Equals, time.Time{})
+	s.Require().NoError(err)
+	s.Require().Nil(rs)
+	s.Require().Equal(int64(0), sz)
+	s.Require().False(ok)
+	s.Require().Equal(time.Time{}, mod)
 
 	// Chunked - error in HeadObject
 	svc.headErr = nil
@@ -388,11 +392,12 @@ func (s *S3StorageServerSuite) TestGet(c *check.C) {
 		},
 	}
 	rs, _, sz, mod, ok, err = server.Get(ctx, "dir", "address")
-	c.Assert(err, check.ErrorMatches, "info.json head error")
-	c.Assert(rs, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(0))
-	c.Assert(ok, check.Equals, false)
-	c.Assert(mod, check.Equals, time.Time{})
+	s.Require().Error(err)
+	s.Require().Regexp("^info.json head error$", err.Error())
+	s.Require().Nil(rs)
+	s.Require().Equal(int64(0), sz)
+	s.Require().False(ok)
+	s.Require().Equal(time.Time{}, mod)
 
 	// Chunked - error reading chunks
 	svc.headMap = map[string]HeadResponse{
@@ -411,27 +416,27 @@ func (s *S3StorageServerSuite) TestGet(c *check.C) {
 	}
 	server.chunker = chunker
 	rs, _, sz, mod, ok, err = server.Get(ctx, "dir", "address")
-	c.Assert(err, check.ErrorMatches, "error reading chunked directory files for address: chunk read error")
-	c.Assert(rs, check.IsNil)
-	c.Assert(sz, check.Equals, int64(0))
-	c.Assert(ok, check.Equals, false)
-	c.Assert(mod, check.Equals, time.Time{})
+	s.Require().EqualError(err, "error reading chunked directory files for address: chunk read error")
+	s.Require().Nil(rs)
+	s.Require().Equal(int64(0), sz)
+	s.Require().False(ok)
+	s.Require().Equal(time.Time{}, mod)
 
 	// Chunked - ok
 	chunker.ReadErr = nil
 	rs, ch, sz, mod, ok, err = server.Get(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(rs, check.DeepEquals, output)
-	c.Assert(ch, check.DeepEquals, &rtypes.ChunksInfo{
+	s.Require().NoError(err)
+	s.Require().Equal(output, rs)
+	s.Require().Equal(&rtypes.ChunksInfo{
 		Complete: true,
-	})
-	c.Assert(sz, check.DeepEquals, int64(5454))
-	c.Assert(mod, check.DeepEquals, now)
-	c.Assert(ok, check.Equals, true)
+	}, ch)
+	s.Require().Equal(int64(5454), sz)
+	s.Require().Equal(now, mod)
+	s.Require().True(ok)
 }
 
-func (s *S3StorageServerSuite) TestPut(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *S3StorageServerSuite) TestPut() {
+	defer leaktest.Check(s.T())()
 
 	input := bytes.NewBufferString("test input")
 	resolver := func(w io.Writer) (string, string, error) {
@@ -450,17 +455,17 @@ func (s *S3StorageServerSuite) TestPut(c *check.C) {
 
 	// Ok
 	d, a, err := server.Put(ctx, resolver, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(svc.address, check.Matches, "prefix/temp/.*")
-	c.Assert(svc.bucket, check.Equals, "test-bucket")
-	c.Assert(svc.uploaded, check.Equals, "test input")
-	c.Check(d, check.Equals, "dir")
-	c.Check(a, check.Equals, "address")
+	s.Require().NoError(err)
+	s.Require().Regexp("^prefix/temp/.*$", svc.address)
+	s.Require().Equal("test-bucket", svc.bucket)
+	s.Require().Equal("test input", svc.uploaded)
+	s.Equal("dir", d)
+	s.Equal("address", a)
 
 	// Error
 	svc.uploadErr = errors.New("upload error")
 	_, _, err = server.Put(ctx, resolver, "dir", "address")
-	c.Assert(err, check.ErrorMatches, "upload error")
+	s.Require().EqualError(err, "upload error")
 
 	// Resolve error
 	svc.uploadErr = errors.New("upload error (should not be returned)")
@@ -468,11 +473,11 @@ func (s *S3StorageServerSuite) TestPut(c *check.C) {
 		return "", "", errors.New("resolver error")
 	}
 	_, _, err = server.Put(ctx, resolver, "dir", "address")
-	c.Assert(err, check.ErrorMatches, "resolver error")
+	s.Require().EqualError(err, "resolver error")
 }
 
-func (s *S3StorageServerSuite) TestPutDeferredAddress(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *S3StorageServerSuite) TestPutDeferredAddress() {
+	defer leaktest.Check(s.T())()
 
 	input := bytes.NewBufferString("test input")
 	resolver := func(w io.Writer) (string, string, error) {
@@ -493,21 +498,21 @@ func (s *S3StorageServerSuite) TestPutDeferredAddress(c *check.C) {
 	// the dir and address are obtained from the resolver
 	//    and stored on the svc object
 	d, a, err := server.Put(ctx, resolver, "", "")
-	c.Assert(err, check.IsNil)
-	c.Assert(svc.address, check.Not(check.Equals), "prefix/mydir/deferred_address")
-	c.Assert(svc.bucket, check.Equals, "test-bucket")
-	c.Assert(svc.uploaded, check.Equals, "test input")
-	c.Assert(svc.moveTo, check.Equals, "prefix/mydir/deferred_address")
-	c.Check(d, check.Equals, "mydir")
-	c.Check(a, check.Equals, "deferred_address")
+	s.Require().NoError(err)
+	s.Require().NotEqual("prefix/mydir/deferred_address", svc.address)
+	s.Require().Equal("test-bucket", svc.bucket)
+	s.Require().Equal("test input", svc.uploaded)
+	s.Require().Equal("prefix/mydir/deferred_address", svc.moveTo)
+	s.Equal("mydir", d)
+	s.Equal("deferred_address", a)
 
 	// Error
 	svc.moveError = errors.New("move error")
 	_, _, err = server.Put(ctx, resolver, "", "")
-	c.Assert(err, check.ErrorMatches, "move error")
+	s.Require().EqualError(err, "move error")
 }
 
-func (s *S3StorageServerSuite) TestRemove(c *check.C) {
+func (s *S3StorageServerSuite) TestRemove() {
 	svc := &fakeS3{
 		headMap: map[string]HeadResponse{
 			"dir/address": {
@@ -522,8 +527,8 @@ func (s *S3StorageServerSuite) TestRemove(c *check.C) {
 
 	// Check error
 	err := server.Remove(ctx, "dir", "address")
-	c.Assert(err, check.ErrorMatches, "check error")
-	c.Assert(svc.deleted, check.Equals, "")
+	s.Require().EqualError(err, "check error")
+	s.Require().Equal("", svc.deleted)
 
 	// Asset missing
 	svc.headMap = map[string]HeadResponse{
@@ -541,25 +546,25 @@ func (s *S3StorageServerSuite) TestRemove(c *check.C) {
 		},
 	}
 	err = server.Remove(ctx, "dir", "address_missing")
-	c.Assert(err, check.IsNil)
-	c.Assert(svc.deleted, check.Equals, "")
+	s.Require().NoError(err)
+	s.Require().Equal("", svc.deleted)
 
 	// No prefix, ok
 	err = server.Remove(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(svc.deleted, check.Equals, "dir/address")
+	s.Require().NoError(err)
+	s.Require().Equal("dir/address", svc.deleted)
 
 	// Ok
 	server.prefix = "prefix"
 	svc.deleted = ""
 	err = server.Remove(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(svc.deleted, check.Equals, "prefix/dir/address")
+	s.Require().NoError(err)
+	s.Require().Equal("prefix/dir/address", svc.deleted)
 
 	// Delete Error
 	svc.deleteErr = errors.New("delete error")
 	err = server.Remove(ctx, "dir", "address")
-	c.Assert(err, check.ErrorMatches, "delete error")
+	s.Require().EqualError(err, "delete error")
 
 	// Delete Error (chunked)
 	svc.headMap = map[string]HeadResponse{
@@ -572,7 +577,7 @@ func (s *S3StorageServerSuite) TestRemove(c *check.C) {
 	}
 	now := time.Now()
 	nowbytes, err := now.MarshalJSON()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	info := []byte(fmt.Sprintf(`{"chunk_size":64,"file_size":3232,"num_chunks":15,"complete":true,"mod_time":%s}`, string(nowbytes)))
 	output := &testReadCloser{Reader: bytes.NewBuffer(info)}
 	svc.getMap = map[string]GetResponse{
@@ -583,7 +588,7 @@ func (s *S3StorageServerSuite) TestRemove(c *check.C) {
 		},
 	}
 	err = server.Remove(ctx, "dir", "address")
-	c.Assert(err, check.ErrorMatches, "delete error")
+	s.Require().EqualError(err, "delete error")
 
 	// Ok (chunked)
 	svc.deleteErr = nil
@@ -596,8 +601,8 @@ func (s *S3StorageServerSuite) TestRemove(c *check.C) {
 		},
 	}
 	err = server.Remove(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(svc.deleted, check.Equals, ""+
+	s.Require().NoError(err)
+	s.Require().Equal(""+
 		"prefix/dir/address\n"+
 		"prefix/dir/address/00000001\n"+
 		"prefix/dir/address/00000002\n"+
@@ -614,10 +619,10 @@ func (s *S3StorageServerSuite) TestRemove(c *check.C) {
 		"prefix/dir/address/00000013\n"+
 		"prefix/dir/address/00000014\n"+
 		"prefix/dir/address/00000015\n"+
-		"prefix/dir/address/info.json")
+		"prefix/dir/address/info.json", svc.deleted)
 }
 
-func (s *S3StorageServerSuite) TestEnumerateError(c *check.C) {
+func (s *S3StorageServerSuite) TestEnumerateError() {
 	svc := &fakeS3{
 		listError: errors.New("list error"),
 	}
@@ -625,13 +630,13 @@ func (s *S3StorageServerSuite) TestEnumerateError(c *check.C) {
 		svc: svc,
 	}
 	_, err := server.Enumerate(context.Background())
-	c.Assert(err, check.ErrorMatches, "list error")
+	s.Require().EqualError(err, "list error")
 }
 
 // TestEnumeratePrefixPushesPrefixDown asserts the property the whole API exists
 // for: the filter reaches S3, so S3 returns only matching keys instead of the
 // caller receiving the bucket and discarding most of it.
-func (s *S3StorageServerSuite) TestEnumeratePrefixPushesPrefixDown(c *check.C) {
+func (s *S3StorageServerSuite) TestEnumeratePrefixPushesPrefixDown() {
 	svc := &fakeS3{
 		list: []string{
 			"GIT_1_2_3.gob",
@@ -644,14 +649,14 @@ func (s *S3StorageServerSuite) TestEnumeratePrefixPushesPrefixDown(c *check.C) {
 	server := &StorageServer{svc: svc}
 
 	en, err := server.EnumeratePrefix(context.Background(), "GIT_")
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []rtypes.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]rtypes.StoredItem{
 		{Dir: "", Address: "GIT_1_2_3.gob"},
 		{Dir: "", Address: "GIT_44_55_66.gob"},
-	})
+	}, en)
 
 	// The prefix was sent to S3 rather than applied after the fact.
-	c.Check(svc.listPrefixes, check.DeepEquals, []string{"GIT_"})
+	s.Equal([]string{"GIT_"}, svc.listPrefixes)
 }
 
 // TestEnumeratePrefixWithBucketPrefix covers the configured-prefix case, which is
@@ -662,7 +667,7 @@ func (s *S3StorageServerSuite) TestEnumeratePrefixPushesPrefixDown(c *check.C) {
 // server: passing one back addresses prefix/prefix/... and, because Remove
 // returns nil for a missing object, silently does nothing. EnumeratePrefix
 // strips it, so what comes out can go straight back in.
-func (s *S3StorageServerSuite) TestEnumeratePrefixWithBucketPrefix(c *check.C) {
+func (s *S3StorageServerSuite) TestEnumeratePrefixWithBucketPrefix() {
 	svc := &fakeS3{
 		list: []string{
 			"myprefix/GIT_1_2_3.gob",
@@ -685,33 +690,33 @@ func (s *S3StorageServerSuite) TestEnumeratePrefixWithBucketPrefix(c *check.C) {
 	server := &StorageServer{svc: svc, prefix: "myprefix"}
 
 	en, err := server.EnumeratePrefix(context.Background(), "GIT_")
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []rtypes.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]rtypes.StoredItem{
 		{Dir: "", Address: "GIT_1_2_3.gob"},
-	})
+	}, en)
 
 	// The bucket prefix and the caller's prefix were combined for the service.
-	c.Check(svc.listPrefixes, check.DeepEquals, []string{"myprefix/GIT_"})
+	s.Equal([]string{"myprefix/GIT_"}, svc.listPrefixes)
 
 	// Dir is relative to the server, so it round-trips through Remove.
 	en, err = server.EnumeratePrefix(context.Background(), "nested/GIT_")
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []rtypes.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]rtypes.StoredItem{
 		{Dir: "nested", Address: "GIT_7_8_9.gob"},
-	})
+	}, en)
 
-	c.Assert(server.Remove(context.Background(), en[0].Dir, en[0].Address), check.IsNil)
-	c.Check(svc.deleted, check.Equals, "myprefix/nested/GIT_7_8_9.gob")
+	s.Require().Nil(server.Remove(context.Background(), en[0].Dir, en[0].Address))
+	s.Equal("myprefix/nested/GIT_7_8_9.gob", svc.deleted)
 }
 
-func (s *S3StorageServerSuite) TestEnumeratePrefixError(c *check.C) {
+func (s *S3StorageServerSuite) TestEnumeratePrefixError() {
 	svc := &fakeS3{listError: errors.New("list error")}
 	server := &StorageServer{svc: svc}
 	_, err := server.EnumeratePrefix(context.Background(), "GIT_")
-	c.Assert(err, check.ErrorMatches, "list error")
+	s.Require().EqualError(err, "list error")
 }
 
-func (s *S3StorageServerSuite) TestEnumerateOk(c *check.C) {
+func (s *S3StorageServerSuite) TestEnumerateOk() {
 	svc := &fakeS3{
 		list: []string{
 			"dir/address",
@@ -733,8 +738,8 @@ func (s *S3StorageServerSuite) TestEnumerateOk(c *check.C) {
 		svc: svc,
 	}
 	en, err := server.Enumerate(context.Background())
-	c.Assert(err, check.IsNil)
-	c.Check(en, check.DeepEquals, []rtypes.StoredItem{
+	s.Require().NoError(err)
+	s.Equal([]rtypes.StoredItem{
 		{
 			Dir:     "dir",
 			Address: "address3",
@@ -761,7 +766,7 @@ func (s *S3StorageServerSuite) TestEnumerateOk(c *check.C) {
 			Dir:     "dir/2",
 			Address: "address1",
 		},
-	})
+	}, en)
 }
 
 type fakeMoveOrCopy struct {
@@ -776,7 +781,7 @@ func (f *fakeMoveOrCopy) Operation(ctx context.Context, bucket, path, newBucket,
 	return nil, f.result
 }
 
-func (s *S3StorageServerSuite) TestInternalMoveOrCopy(c *check.C) {
+func (s *S3StorageServerSuite) TestInternalMoveOrCopy() {
 	sourceServer := &StorageServer{
 		bucket: "bucketA",
 		prefix: "prefixA",
@@ -798,20 +803,20 @@ func (s *S3StorageServerSuite) TestInternalMoveOrCopy(c *check.C) {
 	ctx := context.Background()
 
 	err := sourceServer.moveOrCopy(ctx, "dir", "address", destServer, op.Operation)
-	c.Assert(err, check.ErrorMatches, "copy error")
-	c.Assert(op.ops, check.DeepEquals, []string{"bucketA-prefixA/dir/address-bucketB-prefixB/dir/address"})
+	s.Require().EqualError(err, "copy error")
+	s.Require().Equal([]string{"bucketA-prefixA/dir/address-bucketB-prefixB/dir/address"}, op.ops)
 
 	op.ops = make([]string, 0)
 	op.result = nil
 	destServer.prefix = ""
 	err = sourceServer.moveOrCopy(ctx, "", "address", destServer, op.Operation)
-	c.Assert(err, check.IsNil)
-	c.Assert(op.ops, check.DeepEquals, []string{"bucketA-prefixA/address-bucketB-address"})
+	s.Require().NoError(err)
+	s.Require().Equal([]string{"bucketA-prefixA/address-bucketB-address"}, op.ops)
 }
 
 // Test scenario where we copy from S3 -> S3. The S3-specific copy
 // operation succeeds immediately.
-func (s *S3StorageServerSuite) TestCopyViaS3(c *check.C) {
+func (s *S3StorageServerSuite) TestCopyViaS3() {
 	opCopy := &fakeMoveOrCopy{
 		ops: make([]string, 0),
 	}
@@ -831,18 +836,14 @@ func (s *S3StorageServerSuite) TestCopyViaS3(c *check.C) {
 		prefix: "another-place",
 	}
 	err := sourceServer.Copy(context.Background(), "dir", "address", destServer)
-	c.Assert(err, check.IsNil)
-	c.Assert(
-		opCopy.ops,
-		check.DeepEquals,
-		[]string{"a-test-bucket-some/prefix/dir/address-b-test-bucket-another-place/dir/address"},
-	)
+	s.Require().NoError(err)
+	s.Require().Equal([]string{"a-test-bucket-some/prefix/dir/address-b-test-bucket-another-place/dir/address"}, opCopy.ops)
 }
 
 // Test scenario where we copy from S3 -> S3. The S3-specific copy
 // operation fails, but we succeed by performing a slower `Get` + `Put`
 // operation.
-func (s *S3StorageServerSuite) TestCopyViaS3Fallback(c *check.C) {
+func (s *S3StorageServerSuite) TestCopyViaS3Fallback() {
 	// The copy operation attempt will fail, but the fallback to `Get` + `Put`
 	// should succeed.
 	opCopy := &fakeMoveOrCopy{
@@ -874,19 +875,15 @@ func (s *S3StorageServerSuite) TestCopyViaS3Fallback(c *check.C) {
 		svc:    svc,
 	}
 	err := sourceServer.Copy(context.Background(), "dir", "address", destServer)
-	c.Assert(err, check.IsNil)
-	c.Assert(
-		opCopy.ops,
-		check.DeepEquals,
-		[]string{"a-test-bucket-some/prefix/dir/address-b-test-bucket-another-place/dir/address"},
-	)
-	c.Assert(svc.uploaded, check.Equals, "test output")
-	c.Assert(output.closed, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().Equal([]string{"a-test-bucket-some/prefix/dir/address-b-test-bucket-another-place/dir/address"}, opCopy.ops)
+	s.Require().Equal("test output", svc.uploaded)
+	s.Require().True(output.closed)
 }
 
 // Test scenario where we copy from S3 to a non-S3 storage system.
 // This scenario always uses a `Get` + `Put` operation.
-func (s *S3StorageServerSuite) TestCopyNoS3(c *check.C) {
+func (s *S3StorageServerSuite) TestCopyNoS3() {
 	ctx := context.Background()
 	output := &testReadCloser{Reader: bytes.NewBufferString("test output")}
 	now := time.Now()
@@ -913,27 +910,28 @@ func (s *S3StorageServerSuite) TestCopyNoS3(c *check.C) {
 	svc.getErr = &types.NoSuchKey{}
 	svc.headErr = &types.NoSuchKey{}
 	err := sourceServer.Copy(ctx, "dir", "address", destServer)
-	c.Assert(err, check.ErrorMatches, "the S3 object .* does not exist")
+	s.Require().Error(err)
+	s.Require().Regexp("^the S3 object .* does not exist$", err.Error())
 
 	// Error getting asset
 	svc.getErr = errors.New("some other error")
 	err = sourceServer.Copy(ctx, "dir", "address", destServer)
-	c.Assert(err, check.ErrorMatches, "some other error")
+	s.Require().EqualError(err, "some other error")
 
 	// Put error
 	svc.getErr = nil
 	err = sourceServer.Copy(ctx, "dir", "address", destServer)
-	c.Assert(err, check.ErrorMatches, "put error")
+	s.Require().EqualError(err, "put error")
 
 	destServer.PutErr = nil
 	err = sourceServer.Copy(ctx, "dir", "address", destServer)
-	c.Assert(err, check.IsNil)
-	c.Assert(output.closed, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().True(output.closed)
 }
 
 // Test scenario where we move from S3 -> S3. The S3-specific copy
 // operation succeeds, then the source is removed.
-func (s *S3StorageServerSuite) TestMoveViaS3(c *check.C) {
+func (s *S3StorageServerSuite) TestMoveViaS3() {
 	opCopy := &fakeMoveOrCopy{
 		ops: make([]string, 0),
 	}
@@ -955,20 +953,16 @@ func (s *S3StorageServerSuite) TestMoveViaS3(c *check.C) {
 	}
 
 	err := sourceServer.Move(context.Background(), "dir", "address", destServer)
-	c.Assert(err, check.IsNil)
-	c.Assert(
-		opCopy.ops,
-		check.DeepEquals,
-		[]string{"a-test-bucket-some/prefix/dir/address-b-test-bucket-another-place/dir/address"},
-	)
-	c.Assert(svc.deleted, check.Equals, "some/prefix/dir/address")
-	c.Assert(svc.uploaded, check.Equals, "")
+	s.Require().NoError(err)
+	s.Require().Equal([]string{"a-test-bucket-some/prefix/dir/address-b-test-bucket-another-place/dir/address"}, opCopy.ops)
+	s.Require().Equal("some/prefix/dir/address", svc.deleted)
+	s.Require().Equal("", svc.uploaded)
 }
 
 // Test scenario where we move from S3 -> S3. The S3-specific copy
 // operation fails, so we copy with a `Get` + `Put` operation, then
 // remove the source.
-func (s *S3StorageServerSuite) TestMoveViaS3CopyFallback(c *check.C) {
+func (s *S3StorageServerSuite) TestMoveViaS3CopyFallback() {
 	opCopy := &fakeMoveOrCopy{
 		ops:    make([]string, 0),
 		result: errors.New("no go"),
@@ -998,15 +992,11 @@ func (s *S3StorageServerSuite) TestMoveViaS3CopyFallback(c *check.C) {
 		svc:    svc,
 	}
 	err := sourceServer.Move(context.Background(), "dir", "address", destServer)
-	c.Assert(err, check.IsNil)
-	c.Assert(
-		opCopy.ops,
-		check.DeepEquals,
-		[]string{"a-test-bucket-some/prefix/dir/address-b-test-bucket-another-place/dir/address"},
-	)
-	c.Assert(svc.uploaded, check.Equals, "test output")
-	c.Assert(svc.deleted, check.Equals, "some/prefix/dir/address")
-	c.Assert(output.closed, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().Equal([]string{"a-test-bucket-some/prefix/dir/address-b-test-bucket-another-place/dir/address"}, opCopy.ops)
+	s.Require().Equal("test output", svc.uploaded)
+	s.Require().Equal("some/prefix/dir/address", svc.deleted)
+	s.Require().True(output.closed)
 }
 
 // failingChunker fails every chunked read.
@@ -1023,7 +1013,7 @@ func (failingChunker) ReadChunked(context.Context, string, string) (io.ReadClose
 // Test scenario where we move a chunked asset from S3 -> S3 and the copy
 // fails partway through. The source must be left complete: nothing is
 // deleted, so the asset can still be read from the source.
-func (s *S3StorageServerSuite) TestMoveViaS3ChunkedPartialFailure(c *check.C) {
+func (s *S3StorageServerSuite) TestMoveViaS3ChunkedPartialFailure() {
 	info := `{"chunk_size":10,"file_size":30,"num_chunks":3,"complete":true}`
 	svc := &fakeS3{
 		headMap: map[string]HeadResponse{
@@ -1064,19 +1054,20 @@ func (s *S3StorageServerSuite) TestMoveViaS3ChunkedPartialFailure(c *check.C) {
 
 	// The fallback `Get` + `Put` also fails, so the move fails.
 	err := sourceServer.Move(context.Background(), "dir", "address", destServer)
-	c.Assert(err, check.ErrorMatches, ".*read failed")
-	c.Assert(ops, check.DeepEquals, []string{
+	s.Require().Error(err)
+	s.Require().Regexp("^.*read failed$", err.Error())
+	s.Require().Equal([]string{
 		"some/prefix/dir/address/info.json",
 		"some/prefix/dir/address/00000001",
 		"some/prefix/dir/address/00000002",
-	})
-	c.Assert(svc.deleted, check.Equals, "")
+	}, ops)
+	s.Require().Equal("", svc.deleted)
 }
 
 // Test scenario where we move from S3 to a non-S3 storage system.
 // This scenario always uses a `Get` + `Put` operation followed by a
 // `Remove`.
-func (s *S3StorageServerSuite) TestMoveNoS3(c *check.C) {
+func (s *S3StorageServerSuite) TestMoveNoS3() {
 	ctx := context.Background()
 	output := &testReadCloser{Reader: bytes.NewBufferString("test output")}
 	now := time.Now()
@@ -1103,34 +1094,34 @@ func (s *S3StorageServerSuite) TestMoveNoS3(c *check.C) {
 		PutErr: errors.New("put error"),
 	}
 	err := sourceServer.Move(ctx, "dir", "address", destServer)
-	c.Assert(err, check.ErrorMatches, "put error")
+	s.Require().EqualError(err, "put error")
 
 	destServer.PutErr = nil
 	err = sourceServer.Move(ctx, "dir", "address", destServer)
-	c.Assert(err, check.ErrorMatches, "delete error")
+	s.Require().EqualError(err, "delete error")
 
 	svc.deleteErr = nil
 	err = sourceServer.Move(ctx, "dir", "address", destServer)
-	c.Assert(err, check.IsNil)
-	c.Assert(output.closed, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().True(output.closed)
 }
 
-func (s *S3StorageServerSuite) TestLocate(c *check.C) {
+func (s *S3StorageServerSuite) TestLocate() {
 	server := &StorageServer{
 		bucket: "a-test-bucket",
 		prefix: "some/prefix",
 	}
-	c.Check(server.Locate("dir", "address"), check.Equals, "s3://a-test-bucket/some/prefix/dir/address")
-	c.Check(server.Locate("", "address"), check.Equals, "s3://a-test-bucket/some/prefix/address")
+	s.Equal("s3://a-test-bucket/some/prefix/dir/address", server.Locate("dir", "address"))
+	s.Equal("s3://a-test-bucket/some/prefix/address", server.Locate("", "address"))
 
 	server = &StorageServer{
 		bucket: "a-test-bucket",
 	}
-	c.Check(server.Locate("dir", "address"), check.Equals, "s3://a-test-bucket/dir/address")
-	c.Check(server.Locate("", "address"), check.Equals, "s3://a-test-bucket/address")
+	s.Equal("s3://a-test-bucket/dir/address", server.Locate("dir", "address"))
+	s.Equal("s3://a-test-bucket/address", server.Locate("", "address"))
 }
 
-func (s *S3StorageServerSuite) TestUsage(c *check.C) {
+func (s *S3StorageServerSuite) TestUsage() {
 	svc := &fakeS3{}
 	wn := &servertest.DummyWaiterNotifier{}
 	server := NewStorageServer(StorageServerArgs{
@@ -1143,12 +1134,12 @@ func (s *S3StorageServerSuite) TestUsage(c *check.C) {
 	})
 
 	usage, err := server.CalculateUsage()
-	c.Assert(usage, check.DeepEquals, rtypes.Usage{})
-	c.Assert(err, check.NotNil)
+	s.Require().Equal(rtypes.Usage{}, usage)
+	s.Require().Error(err)
 }
 
-func (s *S3StorageServerSuite) TestPutChunked(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *S3StorageServerSuite) TestPutChunked() {
+	defer leaktest.Check(s.T())()
 
 	svc := &fakeS3{}
 	chunker := &servertest.DummyChunkUtils{}
@@ -1167,26 +1158,26 @@ func (s *S3StorageServerSuite) TestPutChunked(c *check.C) {
 
 	// Error: empty address
 	_, _, err := server.PutChunked(ctx, resolver, "dir", "", 1024)
-	c.Assert(err, check.ErrorMatches, "cache only supports pre-addressed chunked put commands")
+	s.Require().EqualError(err, "cache only supports pre-addressed chunked put commands")
 
 	// Error: zero size
 	_, _, err = server.PutChunked(ctx, resolver, "dir", "address", 0)
-	c.Assert(err, check.ErrorMatches, "cache only supports pre-sized chunked put commands")
+	s.Require().EqualError(err, "cache only supports pre-sized chunked put commands")
 
 	// Error from chunker
 	chunker.WriteErr = errors.New("chunker write error")
 	_, _, err = server.PutChunked(ctx, resolver, "dir", "address", 1024)
-	c.Assert(err, check.ErrorMatches, "chunker write error")
+	s.Require().EqualError(err, "chunker write error")
 
 	// Success
 	chunker.WriteErr = nil
 	d, a, err := server.PutChunked(ctx, resolver, "dir", "address", 1024)
-	c.Assert(err, check.IsNil)
-	c.Assert(d, check.Equals, "dir")
-	c.Assert(a, check.Equals, "address")
+	s.Require().NoError(err)
+	s.Require().Equal("dir", d)
+	s.Require().Equal("address", a)
 }
 
-func (s *S3StorageServerSuite) TestFlush(c *check.C) {
+func (s *S3StorageServerSuite) TestFlush() {
 	server := &StorageServer{}
 	server.Flush(context.Background(), "dir", "address")
 }
@@ -1199,7 +1190,7 @@ func (s *fakeKmsS3) KmsEncrypted() bool {
 	return true
 }
 
-func (s *S3StorageServerSuite) TestCheckKmsEncrypted(c *check.C) {
+func (s *S3StorageServerSuite) TestCheckKmsEncrypted() {
 	now := time.Now()
 	svc := &fakeKmsS3{
 		fakeS3: fakeS3{
@@ -1221,14 +1212,14 @@ func (s *S3StorageServerSuite) TestCheckKmsEncrypted(c *check.C) {
 	ctx := context.Background()
 
 	ok, chunked, sz, mod, err := server.Check(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(chunked, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(45))
-	c.Assert(mod, servertest.TimeEquals, now)
-	c.Assert(ok, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().Nil(chunked)
+	s.Require().Equal(int64(45), sz)
+	s.Require().Equal(now.Unix(), mod.Unix())
+	s.Require().True(ok)
 }
 
-func (s *S3StorageServerSuite) TestGetKmsEncrypted(c *check.C) {
+func (s *S3StorageServerSuite) TestGetKmsEncrypted() {
 	output := &testReadCloser{Reader: bytes.NewBufferString("test output")}
 	now := time.Now()
 	svc := &fakeKmsS3{
@@ -1252,18 +1243,18 @@ func (s *S3StorageServerSuite) TestGetKmsEncrypted(c *check.C) {
 	ctx := context.Background()
 
 	rs, ch, sz, mod, ok, err := server.Get(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(rs, check.FitsTypeOf, &testReadCloser{})
-	c.Assert(ch, check.IsNil)
-	c.Assert(sz, check.DeepEquals, int64(45))
-	c.Assert(mod, servertest.TimeEquals, now)
-	c.Assert(ok, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().IsType(&testReadCloser{}, rs)
+	s.Require().Nil(ch)
+	s.Require().Equal(int64(45), sz)
+	s.Require().Equal(now.Unix(), mod.Unix())
+	s.Require().True(ok)
 }
 
-func (s *S3StorageServerSuite) TestPartsChunked(c *check.C) {
+func (s *S3StorageServerSuite) TestPartsChunked() {
 	now := time.Now()
 	nowbytes, err := now.MarshalJSON()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	info := []byte(fmt.Sprintf(`{"chunk_size":64,"file_size":3232,"num_chunks":3,"complete":true,"mod_time":%s}`, string(nowbytes)))
 	output := &testReadCloser{Reader: bytes.NewBuffer(info)}
 
@@ -1292,18 +1283,18 @@ func (s *S3StorageServerSuite) TestPartsChunked(c *check.C) {
 	ctx := context.Background()
 
 	parts, err := server.parts(ctx, "dir", "address")
-	c.Assert(err, check.IsNil)
-	c.Assert(len(parts), check.Equals, 4)
-	c.Assert(parts[0].Address, check.Equals, "info.json")
-	c.Assert(parts[1].Address, check.Equals, "00000001")
-	c.Assert(parts[2].Address, check.Equals, "00000002")
-	c.Assert(parts[3].Address, check.Equals, "00000003")
+	s.Require().NoError(err)
+	s.Require().Len(parts, 4)
+	s.Require().Equal("info.json", parts[0].Address)
+	s.Require().Equal("00000001", parts[1].Address)
+	s.Require().Equal("00000002", parts[2].Address)
+	s.Require().Equal("00000003", parts[3].Address)
 }
 
-func (s *S3StorageServerSuite) TestPartsChunkedIncomplete(c *check.C) {
+func (s *S3StorageServerSuite) TestPartsChunkedIncomplete() {
 	now := time.Now()
 	nowbytes, err := now.MarshalJSON()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	info := []byte(fmt.Sprintf(`{"chunk_size":64,"file_size":3232,"num_chunks":3,"complete":false,"mod_time":%s}`, string(nowbytes)))
 	output := &testReadCloser{Reader: bytes.NewBuffer(info)}
 
@@ -1332,10 +1323,10 @@ func (s *S3StorageServerSuite) TestPartsChunkedIncomplete(c *check.C) {
 	ctx := context.Background()
 
 	_, err = server.parts(ctx, "dir", "address")
-	c.Assert(err, check.ErrorMatches, ".*incomplete.*")
+	s.Require().ErrorContains(err, "incomplete")
 }
 
-func (s *S3StorageServerSuite) TestPartsNotFound(c *check.C) {
+func (s *S3StorageServerSuite) TestPartsNotFound() {
 	svc := &fakeS3{
 		headErr: &types.NoSuchKey{},
 	}
@@ -1347,10 +1338,10 @@ func (s *S3StorageServerSuite) TestPartsNotFound(c *check.C) {
 	ctx := context.Background()
 
 	_, err := server.parts(ctx, "dir", "address")
-	c.Assert(err, check.ErrorMatches, ".*does not exist.*")
+	s.Require().ErrorContains(err, "does not exist")
 }
 
-func (s *S3StorageServerSuite) TestValidate(c *check.C) {
+func (s *S3StorageServerSuite) TestValidate() {
 	ctx := context.Background()
 	uploadErr := errors.New("s3 upload op failed")
 	headErr := errors.New("s3 head op failed")
@@ -1368,10 +1359,10 @@ func (s *S3StorageServerSuite) TestValidate(c *check.C) {
 	})
 
 	s3Store, ok := server.(*StorageServer)
-	c.Assert(ok, check.Equals, true)
+	s.Require().True(ok)
 
 	err := s3Store.Validate(ctx)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	svc = &fakeS3{
 		uploadErr: uploadErr,
@@ -1385,9 +1376,9 @@ func (s *S3StorageServerSuite) TestValidate(c *check.C) {
 		Notifier:  wn,
 	})
 	s3Store, ok = server.(*StorageServer)
-	c.Assert(ok, check.Equals, true)
+	s.Require().True(ok)
 	err = s3Store.Validate(ctx)
-	c.Check(err, check.Equals, uploadErr)
+	s.Equal(uploadErr, err)
 
 	svc = &fakeS3{
 		headErr: headErr,
@@ -1401,9 +1392,9 @@ func (s *S3StorageServerSuite) TestValidate(c *check.C) {
 		Notifier:  wn,
 	})
 	s3Store, ok = server.(*StorageServer)
-	c.Assert(ok, check.Equals, true)
+	s.Require().True(ok)
 	err = s3Store.Validate(ctx)
-	c.Check(err, check.Equals, headErr)
+	s.Equal(headErr, err)
 
 	svc = &fakeS3{
 		headErr: deleteErr,
@@ -1417,7 +1408,7 @@ func (s *S3StorageServerSuite) TestValidate(c *check.C) {
 		Notifier:  wn,
 	})
 	s3Store, ok = server.(*StorageServer)
-	c.Assert(ok, check.Equals, true)
+	s.Require().True(ok)
 	err = s3Store.Validate(ctx)
-	c.Check(err, check.Equals, deleteErr)
+	s.Equal(deleteErr, err)
 }

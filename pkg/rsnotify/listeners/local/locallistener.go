@@ -64,12 +64,14 @@ func (l *Listener) Listen() (chan listener.Notification, chan error, error) {
 		return nil, nil, ErrNotInProvider
 	}
 
+	l.stop = make(chan bool)
+
+	// The provider reads l.items under its mutex when it sends a
+	// notification, so set l.items under the same mutex.
 	l.provider.mutex.Lock()
+	l.items = make(chan interface{})
 	l.provider.listeners[l.guid] = l
 	l.provider.mutex.Unlock()
-
-	l.stop = make(chan bool)
-	l.items = make(chan interface{})
 
 	msgs := make(chan listener.Notification, listener.MaxChannelSize)
 	errs := make(chan error)
@@ -81,7 +83,9 @@ func (l *Listener) Listen() (chan listener.Notification, chan error, error) {
 func (l *Listener) listen(msgs chan listener.Notification, errs chan error) {
 	defer func() {
 		slog.Debug("Stopping listener...")
+		l.provider.mutex.Lock()
 		l.items = nil
+		l.provider.mutex.Unlock()
 		close(l.stop)
 		slog.Debug("Stopped.")
 	}()

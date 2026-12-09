@@ -6,53 +6,55 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
-	"gopkg.in/check.v1"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
 type TypesSuite struct {
+	suite.Suite
 }
 
-var _ = check.Suite(&TypesSuite{})
+func TestTypesSuite(t *testing.T) {
+	suite.Run(t, &TypesSuite{})
+}
 
-func (s *TypesSuite) TestNewClusterNotification(c *check.C) {
+func (s *TypesSuite) TestNewClusterNotification() {
 	r := NewClusterPingRequest("from-me", "to-you")
-	c.Assert(r.Guid(), check.HasLen, 36)
+	s.Require().Len(r.Guid(), 36)
 	r.GuidVal = ""
-	c.Assert(r, check.DeepEquals, &ClusterPingRequest{
+	s.Require().Equal(&ClusterPingRequest{
 		ClusterNotification: ClusterNotification{
 			MessageType: ClusterMessageTypePing,
 			SrcAddr:     "from-me",
 			DstAddr:     "to-you",
 		},
-	})
+	}, r)
 }
 
-func (s *TypesSuite) TestUnmarshalJSONRequestVote(c *check.C) {
+func (s *TypesSuite) TestUnmarshalJSONRequestVote() {
 	r := NewClusterPingRequest("from-me", "to-you")
 	// Fix GUID for deterministic test
 	r.GuidVal = "65db0d7d-8db1-4fa8-bc2a-58fad248507f"
 
 	// Marshal to bytes
 	b, err := json.Marshal(r)
-	c.Assert(err, check.IsNil)
-	c.Assert(string(b), check.Equals, "{\"GuidVal\":\"65db0d7d-8db1-4fa8-bc2a-58fad248507f\",\"MessageType\":255,\"SrcAddr\":\"from-me\",\"DstAddr\":\"to-you\"}")
+	s.Require().NoError(err)
+	s.Require().Equal("{\"GuidVal\":\"65db0d7d-8db1-4fa8-bc2a-58fad248507f\",\"MessageType\":255,\"SrcAddr\":\"from-me\",\"DstAddr\":\"to-you\"}", string(b))
 }
 
-func (s *TypesSuite) TestUnmarshalJSONNodesRequest(c *check.C) {
+func (s *TypesSuite) TestUnmarshalJSONNodesRequest() {
 	r := NewClusterNodesRequest()
 	// Fix GUID for deterministic test
 	r.GuidVal = "65db0d7d-8db1-4fa8-bc2a-58fad248507f"
 
 	// Marshal to bytes
 	b, err := json.Marshal(r)
-	c.Assert(err, check.IsNil)
-	c.Assert(string(b), check.Equals, "{\"GuidVal\":\"65db0d7d-8db1-4fa8-bc2a-58fad248507f\",\"MessageType\":252,\"SrcAddr\":\"\",\"DstAddr\":\"\"}")
+	s.Require().NoError(err)
+	s.Require().Equal("{\"GuidVal\":\"65db0d7d-8db1-4fa8-bc2a-58fad248507f\",\"MessageType\":252,\"SrcAddr\":\"\",\"DstAddr\":\"\"}", string(b))
 }
 
-func (s *TypesSuite) TestClusterNodesNotification(c *check.C) {
+func (s *TypesSuite) TestClusterNodesNotification() {
 	nodes := []ClusterNode{
 		{
 			Name:   "node1",
@@ -66,14 +68,14 @@ func (s *TypesSuite) TestClusterNodesNotification(c *check.C) {
 	}
 	cn := NewClusterNodesNotification(nodes, "abc")
 
-	c.Assert(cn, check.DeepEquals, &ClusterNodesNotification{
+	s.Require().Equal(&ClusterNodesNotification{
 		GenericNotification: listener.GenericNotification{
 			NotifyGuid: "abc",
 			NotifyType: ClusterMessageTypeNodesResponse,
 		},
 		Nodes: nodes,
-	})
+	}, cn)
 
 	// Guid should be set
-	c.Assert(cn.Guid(), check.Equals, "abc")
+	s.Require().Equal("abc", cn.Guid())
 }

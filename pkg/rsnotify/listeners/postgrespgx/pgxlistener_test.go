@@ -6,36 +6,42 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/fortytw2/leaktest"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listenerutils"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/notifier"
-	"gopkg.in/check.v1"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
 )
 
 type PgxNotifySuite struct {
+	suite.Suite
+
 	pool     *pgxpool.Pool
 	notifier *notifier.Notifier
 }
 
-var _ = check.Suite(&PgxNotifySuite{})
+func TestPgxNotifySuite(t *testing.T) {
+	suite.Run(t, &PgxNotifySuite{})
+}
 
 type TestIPReporter struct {
-	Ip     string
-	Called int
+	Ip string
+	// The listener calls IP from its refresh goroutine while the test reads
+	// Called, so Called is atomic.
+	Called atomic.Int64
 }
 
 func (l *TestIPReporter) IP() string {
-	l.Called += 1
+	l.Called.Add(1)
 	return l.Ip
 }
-
-func TestPackage(t *testing.T) { check.TestingT(t) }
 
 type testNotification struct {
 	listener.GenericNotification
@@ -48,14 +54,14 @@ type testNotificationAlt struct {
 	Data []string
 }
 
-func (s *PgxNotifySuite) SetUpSuite(c *check.C) {
+func (s *PgxNotifySuite) SetupSuite() {
 	if testing.Short() {
-		c.Skip("skipping pgx notification tests because -short was provided")
+		s.T().Skip("skipping pgx notification tests because -short was provided")
 	}
 
 	var err error
 	s.pool, err = EphemeralPgxPool("postgres")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	s.notifier = notifier.NewNotifier(notifier.Args{
 		// Since the suite fulfills the Provider interface, we can
@@ -68,18 +74,18 @@ func (s *PgxNotifySuite) SetUpSuite(c *check.C) {
 	})
 }
 
-func (s *PgxNotifySuite) TearDownSuite(c *check.C) {
+func (s *PgxNotifySuite) TearDownSuite() {
 	if testing.Short() {
-		c.Skip("skipping pgx notification tests because -short was provided")
+		s.T().Skip("skipping pgx notification tests because -short was provided")
 	}
 
 	s.pool.Close()
 }
 
-func (s *PgxNotifySuite) TestNewPgxListener(c *check.C) {
+func (s *PgxNotifySuite) TestNewPgxListener() {
 	matcher := listener.NewMatcher("NotifyType")
 	matcher.Register(2, &testNotification{})
-	chName := listenerutils.SafeChannelName(c.TestName())
+	chName := listenerutils.SafeChannelName(s.T().Name())
 	ipRep := &TestIPReporter{}
 	l := NewPgxListener(PgxListenerArgs{
 		Name:       chName,
@@ -87,13 +93,13 @@ func (s *PgxNotifySuite) TestNewPgxListener(c *check.C) {
 		Matcher:    matcher,
 		IpReporter: ipRep,
 	})
-	c.Check(l, check.DeepEquals, &PgxListener{
+	s.Equal(&PgxListener{
 		name:        chName,
 		pool:        s.pool,
 		matcher:     matcher,
 		ipReporter:  ipRep,
 		notifyCache: make(map[string]map[int][]byte),
-	})
+	}, l)
 }
 
 // This makes the suite fulfill the notifier.Provider interface
@@ -101,18 +107,18 @@ func (s *PgxNotifySuite) Notify(ctx context.Context, channel string, msg []byte)
 	return Notify(channel, msg, s.pool)
 }
 
-func (s *PgxNotifySuite) notify(ctx context.Context, channel string, n interface{}, c *check.C) {
+func (s *PgxNotifySuite) notify(ctx context.Context, channel string, n interface{}) {
 	err := s.notifier.Notify(ctx, channel, n)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *PgxNotifySuite) notifyRaw(channel string, message string, c *check.C) {
+func (s *PgxNotifySuite) notifyRaw(channel string, message string) {
 	err := NotifyRaw(channel, message, s.pool)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *PgxNotifySuite) TestNotificationsNormal(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *PgxNotifySuite) TestNotificationsNormal() {
+	defer leaktest.Check(s.T())()
 	ctx := context.Background()
 
 	matcher := listener.NewMatcher("NotifyType")
@@ -124,7 +130,7 @@ func (s *PgxNotifySuite) TestNotificationsNormal(c *check.C) {
 		Val:                 "test-notification",
 	}
 
-	chName := listenerutils.SafeChannelName(c.TestName())
+	chName := listenerutils.SafeChannelName(s.T().Name())
 	ipRep := &TestIPReporter{
 		Ip: "0.0.0.0",
 	}
@@ -137,7 +143,7 @@ func (s *PgxNotifySuite) TestNotificationsNormal(c *check.C) {
 
 	// Listen for notifications
 	data, errs, err := l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	done := make(chan struct{})
 	count1 := 0
 	count2 := 0
@@ -148,11 +154,11 @@ func (s *PgxNotifySuite) TestNotificationsNormal(c *check.C) {
 			case i := <-data:
 				switch m := i.(type) {
 				case *testNotification:
-					c.Assert(m.Val, check.Equals, "test-notification")
+					s.Equal("test-notification", m.Val)
 					count1++
 				case *testNotificationAlt:
-					c.Assert(m.Val, check.Equals, uint64(999))
-					c.Assert(m.Data, check.DeepEquals, []string{
+					s.Equal(uint64(999), m.Val)
+					s.Equal([]string{
 						"New York City",
 						"Minneapolis",
 						"Green Bay",
@@ -160,7 +166,7 @@ func (s *PgxNotifySuite) TestNotificationsNormal(c *check.C) {
 						"San Francisco",
 						"Boston",
 						"Philadelphia",
-					})
+					}, m.Data)
 					count2++
 				}
 				if count1 == 2 && count2 == 2 {
@@ -170,20 +176,21 @@ func (s *PgxNotifySuite) TestNotificationsNormal(c *check.C) {
 				}
 			case e := <-errs:
 				slog.Error("error received", "error", e)
-				c.FailNow()
+				s.Fail("error received", e)
+				return
 			}
 		}
 	}()
 
 	// Send some data across the main test channel.
-	s.notify(ctx, chName, &tn, c)
+	s.notify(ctx, chName, &tn)
 	// Send some data across a different channel. This should not be seen
 	s.notify(ctx, "test-wrong-channel", &testNotification{
 		GenericNotification: listener.GenericNotification{NotifyType: 2},
 		Val:                 "different-test",
-	}, c)
+	})
 	// Send more data across the main test channel.
-	s.notify(ctx, chName, &tn, c)
+	s.notify(ctx, chName, &tn)
 	// Send data of an alternate type across the main test channel
 	s.notify(ctx, chName, &testNotificationAlt{
 		GenericNotification: listener.GenericNotification{NotifyType: 3},
@@ -197,7 +204,7 @@ func (s *PgxNotifySuite) TestNotificationsNormal(c *check.C) {
 			"Boston",
 			"Philadelphia",
 		},
-	}, c)
+	})
 	// Send a raw chunked message
 	rawMsg1 := "" +
 		"01/03:254d1bd9-aa29-4116-97e8-e9c302b7dd84\n" +
@@ -209,16 +216,16 @@ func (s *PgxNotifySuite) TestNotificationsNormal(c *check.C) {
 		"03/03:254d1bd9-aa29-4116-97e8-e9c302b7dd84\n" +
 		`"San Francisco","Boston","Philadelphia"]}`
 	// Send out of order to prove that ordering doesn't matter.
-	s.notifyRaw(chName, rawMsg3, c)
-	s.notifyRaw(chName, rawMsg1, c)
-	s.notifyRaw(chName, rawMsg2, c)
+	s.notifyRaw(chName, rawMsg3)
+	s.notifyRaw(chName, rawMsg1)
+	s.notifyRaw(chName, rawMsg2)
 
 	// Wait for test to complete
 	<-done
 
 	// Check IP
 	ip := l.IP()
-	c.Assert(ip, check.Matches, `^\d+\.\d+\.\d+\.\d+$`)
+	s.Require().Regexp(`^\d+\.\d+\.\d+\.\d+$`, ip)
 
 	// Clean up
 	l.Stop()
@@ -226,25 +233,26 @@ func (s *PgxNotifySuite) TestNotificationsNormal(c *check.C) {
 	l.Stop()
 
 	// Attempt more notifications after stopping. These should not be received.
-	s.notify(ctx, chName, &tn, c)
-	c.Assert(err, check.IsNil)
-	s.notify(ctx, chName, &tn, c)
-	c.Assert(err, check.IsNil)
+	s.notify(ctx, chName, &tn)
+	s.Require().NoError(err)
+	s.notify(ctx, chName, &tn)
+	s.Require().NoError(err)
 
 	// Start again, and listen for more notifications
 	data, errs, err = l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	done = make(chan struct{})
 	go func() {
 		defer close(done)
 		for {
 			select {
 			case i := <-data:
-				c.Assert(i.(*testNotification).Val, check.Equals, "second-test")
+				s.Equal("second-test", i.(*testNotification).Val)
 				return
 			case e := <-errs:
 				slog.Error("error received", "error", e)
-				c.FailNow()
+				s.Fail("error received", e)
+				return
 			}
 		}
 	}()
@@ -253,8 +261,8 @@ func (s *PgxNotifySuite) TestNotificationsNormal(c *check.C) {
 	s.notify(ctx, chName, &testNotification{
 		GenericNotification: listener.GenericNotification{NotifyType: 2},
 		Val:                 "second-test",
-	}, c)
-	c.Assert(err, check.IsNil)
+	})
+	s.Require().NoError(err)
 
 	// Wait for test to complete
 	<-done
@@ -263,8 +271,8 @@ func (s *PgxNotifySuite) TestNotificationsNormal(c *check.C) {
 	l.Stop()
 }
 
-func (s *PgxNotifySuite) TestNotificationsErrors(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *PgxNotifySuite) TestNotificationsErrors() {
+	defer leaktest.Check(s.T())()
 	ctx := context.Background()
 
 	matcher := listener.NewMatcher("NotifyType")
@@ -316,7 +324,7 @@ func (s *PgxNotifySuite) TestNotificationsErrors(c *check.C) {
 		"03/02:424d1bd9-aa29-4116-97e8-e9c302b7dd84\n" +
 		"}}"
 
-	chName := listenerutils.SafeChannelName(c.TestName())
+	chName := listenerutils.SafeChannelName(s.T().Name())
 	ipRep := &TestIPReporter{}
 	l := NewPgxListener(PgxListenerArgs{
 		Name:       chName,
@@ -327,7 +335,7 @@ func (s *PgxNotifySuite) TestNotificationsErrors(c *check.C) {
 
 	// Listen for notifications
 	data, errs, err := l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	done := make(chan struct{})
 	counts := make(map[string]bool)
 	go func() {
@@ -336,7 +344,8 @@ func (s *PgxNotifySuite) TestNotificationsErrors(c *check.C) {
 			select {
 			case <-data:
 				slog.Error("unexpected good data")
-				c.FailNow()
+				s.Fail("unexpected good data")
+				return
 			case e := <-errs:
 				errStr := e.Error()
 				switch {
@@ -363,16 +372,16 @@ func (s *PgxNotifySuite) TestNotificationsErrors(c *check.C) {
 	}()
 
 	// Send data across the main test channel. All should err.
-	s.notifyRaw(chName, tnBytesInvalid, c)
-	s.notify(ctx, chName, &tnNoTypeField, c)
-	s.notifyRaw(chName, tnBytesInvalidTypeData, c)
-	s.notify(ctx, chName, &tnWrongType, c)
-	s.notifyRaw(chName, tnBytesCannotUnmarshal1, c)
-	s.notifyRaw(chName, tnBytesCannotUnmarshal2, c)
-	s.notifyRaw(chName, tnBytesChunkHeader1, c)
-	s.notifyRaw(chName, tnBytesChunkHeader2, c)
-	s.notifyRaw(chName, tnBytesBadChunkNumbers1, c)
-	s.notifyRaw(chName, tnBytesBadChunkNumbers2, c)
+	s.notifyRaw(chName, tnBytesInvalid)
+	s.notify(ctx, chName, &tnNoTypeField)
+	s.notifyRaw(chName, tnBytesInvalidTypeData)
+	s.notify(ctx, chName, &tnWrongType)
+	s.notifyRaw(chName, tnBytesCannotUnmarshal1)
+	s.notifyRaw(chName, tnBytesCannotUnmarshal2)
+	s.notifyRaw(chName, tnBytesChunkHeader1)
+	s.notifyRaw(chName, tnBytesChunkHeader2)
+	s.notifyRaw(chName, tnBytesBadChunkNumbers1)
+	s.notifyRaw(chName, tnBytesBadChunkNumbers2)
 
 	// Wait for test to complete
 	<-done
@@ -381,8 +390,8 @@ func (s *PgxNotifySuite) TestNotificationsErrors(c *check.C) {
 	l.Stop()
 }
 
-func (s *PgxNotifySuite) TestNotificationsBlock(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *PgxNotifySuite) TestNotificationsBlock() {
+	defer leaktest.Check(s.T())()
 	ctx := context.Background()
 
 	matcher := listener.NewMatcher("NotifyType")
@@ -393,7 +402,7 @@ func (s *PgxNotifySuite) TestNotificationsBlock(c *check.C) {
 		Val:                 "test-notification",
 	}
 
-	chName := listenerutils.SafeChannelName(c.TestName())
+	chName := listenerutils.SafeChannelName(s.T().Name())
 	ipRep := &TestIPReporter{}
 	l := NewPgxListener(PgxListenerArgs{
 		Name:       chName,
@@ -405,7 +414,7 @@ func (s *PgxNotifySuite) TestNotificationsBlock(c *check.C) {
 
 	// Listen for notifications
 	data, errs, err := l.Listen()
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	done := make(chan struct{})
 	count := 0
 	blocker := make(chan struct{})
@@ -417,14 +426,15 @@ func (s *PgxNotifySuite) TestNotificationsBlock(c *check.C) {
 		for {
 			select {
 			case i := <-data:
-				c.Assert(i.(*testNotification).Val, check.Equals, "test-notification")
+				s.Equal("test-notification", i.(*testNotification).Val)
 				count++
 				if count == 100 {
 					return
 				}
 			case e := <-errs:
 				slog.Error("error received", "error", e)
-				c.FailNow()
+				s.Fail("error received", e)
+				return
 			}
 		}
 	}()
@@ -432,12 +442,12 @@ func (s *PgxNotifySuite) TestNotificationsBlock(c *check.C) {
 	// Send some data across the main test channel.
 	for i := 0; i < 100; i++ {
 		// Send some data across the main test channel.
-		s.notify(ctx, chName, &tn, c)
+		s.notify(ctx, chName, &tn)
 		// Send some data across a different channel. This should not be seen
 		s.notify(ctx, "test-wrong-channel", &testNotification{
 			GenericNotification: listener.GenericNotification{NotifyType: 3},
 			Val:                 "different-test",
-		}, c)
+		})
 	}
 
 	// Block receiving any notifications until all have been sent
@@ -448,7 +458,7 @@ func (s *PgxNotifySuite) TestNotificationsBlock(c *check.C) {
 	<-done
 
 	// Assert that the IP is being refreshed
-	c.Assert(ipRep.Called > 0, check.Equals, true)
+	s.Require().Positive(ipRep.Called.Load())
 
 	// Clean up
 	l.Stop()

@@ -26,7 +26,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/internal"
@@ -47,17 +49,19 @@ func (r *Resolver) ResolveEndpoint(ctx context.Context, params s3.EndpointParame
 	return transport.Endpoint{URI: u}, nil
 }
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
 // This suite will be skipped when running tests with SQLite only. To test, use
-// the `test-integration` target. To run these tests only, use:
-// `MODULE=pkg/rsstorage/internal/integration_test just test-integration -v github.com/rstudio/platform-lib/v4/pkg/rsstorage/internal/integration_test -check.f=StorageIntegrationSuite`
+// `just test-integration`. To run these tests only, use:
+// `just test-integration -v ./pkg/rsstorage/internal/integration_test/... -run TestStorageIntegrationSuite`
 type StorageIntegrationSuite struct {
+	suite.Suite
+
 	pool          *pgxpool.Pool
 	tempdirhelper servertest.TempDirHelper
 }
 
-var _ = check.Suite(&StorageIntegrationSuite{})
+func TestStorageIntegrationSuite(t *testing.T) {
+	suite.Run(t, &StorageIntegrationSuite{})
+}
 
 type dummyStore struct {
 	pool *pgxpool.Pool
@@ -122,29 +126,66 @@ func EphemeralPostgresPool(dbname string) (pool *pgxpool.Pool, err error) {
 	return
 }
 
-func (s *StorageIntegrationSuite) SetUpSuite(c *check.C) {
-	if testing.Short() {
-		c.Skip("skipping integration tests because -short was provided")
+// createTestBucket creates an S3 bucket for one test and removes it when the
+// test ends. If a bucket with the same name is left from an earlier run, it
+// is emptied, so that the tests can run again against the same server.
+func createTestBucket(t *testing.T, svc s3server.S3Wrapper, bucket string) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := svc.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
+	var owned *s3Types.BucketAlreadyOwnedByYou
+	if errors.As(err, &owned) {
+		err = nil
+	}
+	require.NoError(t, err)
+	// MinIO returns BucketAlreadyOwnedByYou for a bucket that exists. AWS
+	// in us-east-1 returns success. Thus empty the bucket in all cases.
+	emptyTestBucket(t, svc, bucket)
+
+	t.Cleanup(func() {
+		emptyTestBucket(t, svc, bucket)
+		_, deleteErr := svc.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String(bucket)})
+		assert.NoError(t, deleteErr)
+	})
+}
+
+// emptyTestBucket removes all objects from a bucket. S3 does not remove a
+// bucket that has objects. The ListObjects method of the wrapper reads all
+// pages, so this function also removes more than 1,000 objects.
+func emptyTestBucket(t *testing.T, svc s3server.S3Wrapper, bucket string) {
+	t.Helper()
+	ctx := context.Background()
+	resp, err := svc.ListObjects(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket)})
+	require.NoError(t, err)
+	for _, obj := range resp.Contents {
+		_, err = svc.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: obj.Key})
+		require.NoError(t, err)
 	}
 }
 
-func (s *StorageIntegrationSuite) SetUpTest(c *check.C) {
+func (s *StorageIntegrationSuite) SetupSuite() {
+	if testing.Short() {
+		s.T().Skip("skipping integration tests because -short was provided")
+	}
+}
+
+func (s *StorageIntegrationSuite) SetupTest() {
 	var err error
 	dbname := strings.ToLower(internal.RandomString(16)) // databases must be lower case
 	s.pool, err = EphemeralPostgresPool(dbname)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
-	c.Assert(s.tempdirhelper.SetUp(), check.IsNil)
+	s.Require().Nil(s.tempdirhelper.SetUp())
 }
 
-func (s *StorageIntegrationSuite) TearDownTest(c *check.C) {
-	c.Assert(s.tempdirhelper.TearDown(), check.IsNil)
+func (s *StorageIntegrationSuite) TearDownTest() {
+	s.Require().Nil(s.tempdirhelper.TearDown())
 }
 
 // Creates a set of servers that cover all our supported storage subsystems.
 // In the tests, we'll typically create two server sets, one set as a source
 // set and another set as a destination set.
-func (s *StorageIntegrationSuite) NewServerSet(c *check.C, class, prefix string) map[string]rsstorage.StorageServer {
+func (s *StorageIntegrationSuite) NewServerSet(class, prefix string) map[string]rsstorage.StorageServer {
 
 	endpointURL, _ := url.Parse("http://minio:9000")
 
@@ -161,13 +202,12 @@ func (s *StorageIntegrationSuite) NewServerSet(c *check.C, class, prefix string)
 			//Logger: logging.NewStandardLogger(os.Stdout),
 		},
 	))
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Create S3 bucket
-	_, err = s3Svc.CreateBucket(context.Background(), &s3.CreateBucketInput{Bucket: aws.String(class)})
-	c.Assert(err, check.IsNil)
+	createTestBucket(s.T(), s3Svc, class)
 
-	c.Assert(s.pool, check.NotNil)
+	s.Require().NotNil(s.pool)
 
 	// Prep store
 	cstore := &dummyStore{
@@ -176,7 +216,7 @@ func (s *StorageIntegrationSuite) NewServerSet(c *check.C, class, prefix string)
 
 	// Prep directory for file storage
 	dir, err := os.MkdirTemp(s.tempdirhelper.Dir(), "")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	wn := &servertest.DummyWaiterNotifier{
 		Ch: make(chan bool, 1),
@@ -228,7 +268,7 @@ func (s *StorageIntegrationSuite) NewServerSet(c *check.C, class, prefix string)
 // The string that will be used to populate each stored asset.
 const testAssetData = "this is a test for the server of class %s"
 
-func (s *StorageIntegrationSuite) PopulateServerSet(c *check.C, set map[string]rsstorage.StorageServer) {
+func (s *StorageIntegrationSuite) PopulateServerSet(set map[string]rsstorage.StorageServer) {
 	ctx := context.Background()
 	resolver := func(class string) types.Resolver {
 		return func(w io.Writer) (string, string, error) {
@@ -253,61 +293,51 @@ func (s *StorageIntegrationSuite) PopulateServerSet(c *check.C, set map[string]r
 	for class, server := range set {
 		for assetClass := range set {
 			_, _, err := server.Put(ctx, resolver(class), "", fmt.Sprintf("%s--%s", class, assetClass))
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 			_, _, err = server.Put(ctx, resolver(class), "dir", fmt.Sprintf("%s--%s", class, assetClass))
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 			_, _, err = server.PutChunked(ctx, resolverChunked(class), "chunked", fmt.Sprintf("%s--%s", class, assetClass), szPut)
-			c.Check(err, check.IsNil)
+			s.NoError(err)
 		}
 	}
 }
 
 // Verifies that a given asset exists
-func (s *StorageIntegrationSuite) CheckFile(
-	c *check.C,
-	server rsstorage.StorageServer,
-	test string,
-	dir string,
-	address string,
-	classSource string,
-	class string,
-	sz int64,
-	chunked bool,
-) {
+func (s *StorageIntegrationSuite) CheckFile(server rsstorage.StorageServer, test string, dir string, address string, classSource string, class string, sz int64, chunked bool) {
 	slog.Info("Verifying existence", "test", test, "address", address, "server", class, "dir", dir)
 
 	// Next, get it
-	r, ch, sz, _, ok, err := server.Get(context.Background(), dir, address)
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, true)
-	c.Check(sz, check.Equals, sz)
+	r, ch, gotSz, _, ok, err := server.Get(context.Background(), dir, address)
+	s.NoError(err)
+	s.True(ok)
+	s.Equal(sz, gotSz, "size of %s/%s on server %s", dir, address, class)
 	if chunked {
-		c.Check(ch, check.NotNil)
+		s.NotNil(ch)
 	} else {
-		c.Check(ch, check.IsNil)
+		s.Nil(ch)
 	}
 
 	// Check contents
 	bs := &bytes.Buffer{}
 	_, err = io.Copy(bs, r)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	if chunked {
-		c.Check(bs.String(), check.Equals, servertest.TestDESC)
+		s.Equal(servertest.TestDESC, bs.String())
 	} else {
-		c.Check(bs.String(), check.Equals, fmt.Sprintf(testAssetData, classSource))
+		s.Equal(fmt.Sprintf(testAssetData, classSource), bs.String())
 	}
 
 	// Close it
-	c.Assert(r.Close(), check.IsNil)
+	s.Require().Nil(r.Close())
 }
 
 // Verifies that a given asset does not exist
-func (s *StorageIntegrationSuite) CheckFileGone(c *check.C, server rsstorage.StorageServer, test, dir, address, classSource string) {
+func (s *StorageIntegrationSuite) CheckFileGone(server rsstorage.StorageServer, test, dir, address, classSource string) {
 	slog.Info("Verifying removal", "test", test, "address", address, "server", classSource, "dir", dir)
 
 	ok, _, _, _, err := server.Check(context.Background(), "", address)
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, false)
+	s.NoError(err)
+	s.False(ok)
 }
 
 // TestEnumeratePrefix exercises prefix-scoped enumeration against every real
@@ -320,9 +350,9 @@ func (s *StorageIntegrationSuite) CheckFileGone(c *check.C, server rsstorage.Sto
 // proves the decorator forwards the interface: embedding the StorageServer
 // interface does not promote EnumeratePrefix, so without explicit forwarding the
 // type assertion below fails and every caller silently loses prefix scoping.
-func (s *StorageIntegrationSuite) TestEnumeratePrefix(c *check.C) {
+func (s *StorageIntegrationSuite) TestEnumeratePrefix() {
 	ctx := context.Background()
-	servers := s.NewServerSet(c, "prefix-enum", "")
+	servers := s.NewServerSet("prefix-enum", "")
 
 	for class, server := range servers {
 		slog.Info("Verify prefix enumeration", "server", class)
@@ -332,7 +362,7 @@ func (s *StorageIntegrationSuite) TestEnumeratePrefix(c *check.C) {
 				_, writeErr := w.Write([]byte("data"))
 				return dir, address, writeErr
 			}, dir, address)
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 		}
 
 		put("", "GIT_1_2_3.gob")
@@ -342,11 +372,10 @@ func (s *StorageIntegrationSuite) TestEnumeratePrefix(c *check.C) {
 		put("nested", "GIT_7_8_9.gob")
 
 		prefixEnumerator, ok := server.(rsstorage.PrefixEnumerator)
-		c.Assert(ok, check.Equals, true,
-			check.Commentf("%s server does not implement PrefixEnumerator; a wrapped server needs explicit forwarding", class))
+		s.Require().True(ok, "%s server does not implement PrefixEnumerator; a wrapped server needs explicit forwarding", class)
 
 		items, err := prefixEnumerator.EnumeratePrefix(ctx, "GIT_")
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 
 		keys := make([]string, 0, len(items))
 		for _, item := range items {
@@ -355,52 +384,50 @@ func (s *StorageIntegrationSuite) TestEnumeratePrefix(c *check.C) {
 		sort.Strings(keys)
 		// Only the root-level GIT_ keys. Not the version-prefixed one, not
 		// PACKAGES, and not nested/GIT_7_8_9.gob, whose key starts with "nested".
-		c.Check(keys, check.DeepEquals, []string{"GIT_1_2_3.gob", "GIT_44_55_66.gob"},
-			check.Commentf("server %s", class))
+		s.Equal([]string{"GIT_1_2_3.gob", "GIT_44_55_66.gob"}, keys, "server %s", class)
 
 		// A prefix that reaches into a directory.
 		items, err = prefixEnumerator.EnumeratePrefix(ctx, "nested/GIT_")
-		c.Assert(err, check.IsNil)
-		c.Assert(items, check.HasLen, 1, check.Commentf("server %s", class))
-		c.Check(items[0].Dir, check.Equals, "nested", check.Commentf("server %s", class))
-		c.Check(items[0].Address, check.Equals, "GIT_7_8_9.gob", check.Commentf("server %s", class))
+		s.Require().NoError(err)
+		s.Require().Len(items, 1, "server %s", class)
+		s.Equal("nested", items[0].Dir, "server %s", class)
+		s.Equal("GIT_7_8_9.gob", items[0].Address, "server %s", class)
 
 		// What comes out can go straight back in. On S3 this is the difference
 		// between EnumeratePrefix and Enumerate: Enumerate leaves the bucket
 		// prefix on Dir, and Remove joins it again, so a Remove built from its
 		// output addresses prefix/prefix/... and silently does nothing.
 		err = prefixEnumerator.(rsstorage.StorageServer).Remove(ctx, items[0].Dir, items[0].Address)
-		c.Assert(err, check.IsNil, check.Commentf("server %s", class))
+		s.Require().NoError(err, "server %s", class)
 
 		items, err = prefixEnumerator.EnumeratePrefix(ctx, "nested/GIT_")
-		c.Assert(err, check.IsNil)
-		c.Check(items, check.HasLen, 0,
-			check.Commentf("%s: Remove reported success but the object survived", class))
+		s.Require().NoError(err)
+		s.Len(items, 0, "%s: Remove reported success but the object survived", class)
 
 		// An unmatched prefix is empty, not an error.
 		items, err = prefixEnumerator.EnumeratePrefix(ctx, "NOPE_")
-		c.Assert(err, check.IsNil)
-		c.Check(items, check.HasLen, 0, check.Commentf("server %s", class))
+		s.Require().NoError(err)
+		s.Len(items, 0, "server %s", class)
 	}
 }
 
-func (s *StorageIntegrationSuite) TestMoving(c *check.C) {
+func (s *StorageIntegrationSuite) TestMoving() {
 	ctx := context.Background()
-	sources := s.NewServerSet(c, "source-move", "")
-	dests := s.NewServerSet(c, "dest-move", "destination")
+	sources := s.NewServerSet("source-move", "")
+	dests := s.NewServerSet("dest-move", "destination")
 
-	s.PopulateServerSet(c, sources)
+	s.PopulateServerSet(sources)
 
 	// Move files
 	for classSource, source := range sources {
 		for classDest, dest := range dests {
 			// replaced '->' with '--' because '>' isn't safe for S3 paths
 			err := source.Move(ctx, "", fmt.Sprintf("%s--%s", classSource, classDest), dest)
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 			err = source.Move(ctx, "dir", fmt.Sprintf("%s--%s", classSource, classDest), dest)
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 			err = source.Move(ctx, "chunked", fmt.Sprintf("%s--%s", classSource, classDest), dest)
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 		}
 	}
 
@@ -409,39 +436,9 @@ func (s *StorageIntegrationSuite) TestMoving(c *check.C) {
 		slog.Info("Verify that files were successfully moved to each destination server", "source", classSource)
 		for classDest, dest := range dests {
 			// Files exist on destination
-			s.CheckFile(
-				c,
-				dest,
-				"Move-Dst",
-				"",
-				fmt.Sprintf("%s--%s", classSource, classDest),
-				classSource,
-				classDest,
-				int64(len(testAssetData)+len(classSource)-2),
-				false,
-			)
-			s.CheckFile(
-				c,
-				dest,
-				"Move-Dst",
-				"dir",
-				fmt.Sprintf("%s--%s", classSource, classDest),
-				classSource,
-				classDest,
-				int64(len(testAssetData)+len(classSource)-2),
-				false,
-			)
-			s.CheckFile(
-				c,
-				dest,
-				"Move-Dst",
-				"chunked",
-				fmt.Sprintf("%s--%s", classSource, classDest),
-				classSource,
-				classDest,
-				1953,
-				true,
-			)
+			s.CheckFile(dest, "Move-Dst", "", fmt.Sprintf("%s--%s", classSource, classDest), classSource, classDest, int64(len(testAssetData)+len(classSource)-2), false)
+			s.CheckFile(dest, "Move-Dst", "dir", fmt.Sprintf("%s--%s", classSource, classDest), classSource, classDest, int64(len(testAssetData)+len(classSource)-2), false)
+			s.CheckFile(dest, "Move-Dst", "chunked", fmt.Sprintf("%s--%s", classSource, classDest), classSource, classDest, 1953, true)
 		}
 	}
 
@@ -449,29 +446,29 @@ func (s *StorageIntegrationSuite) TestMoving(c *check.C) {
 	for classSource, source := range sources {
 		slog.Info("Verify that moved files were deleted from the server", "source", classSource)
 		for classDest := range dests {
-			s.CheckFileGone(c, source, "MoveSrc", "", fmt.Sprintf("%s--%s", classSource, classDest), classSource)
-			s.CheckFileGone(c, source, "MoveSrc", "dir", fmt.Sprintf("%s--%s", classSource, classDest), classSource)
-			s.CheckFileGone(c, source, "MoveSrc", "chunked", fmt.Sprintf("%s--%s", classSource, classDest), classSource)
+			s.CheckFileGone(source, "MoveSrc", "", fmt.Sprintf("%s--%s", classSource, classDest), classSource)
+			s.CheckFileGone(source, "MoveSrc", "dir", fmt.Sprintf("%s--%s", classSource, classDest), classSource)
+			s.CheckFileGone(source, "MoveSrc", "chunked", fmt.Sprintf("%s--%s", classSource, classDest), classSource)
 		}
 	}
 }
 
-func (s *StorageIntegrationSuite) TestCopying(c *check.C) {
+func (s *StorageIntegrationSuite) TestCopying() {
 	ctx := context.Background()
-	sources := s.NewServerSet(c, "source-copy", "")
-	dests := s.NewServerSet(c, "dest-copy", "destination")
+	sources := s.NewServerSet("source-copy", "")
+	dests := s.NewServerSet("dest-copy", "destination")
 
-	s.PopulateServerSet(c, sources)
+	s.PopulateServerSet(sources)
 
 	// Copy files
 	for classSource, source := range sources {
 		for classDest, dest := range dests {
 			err := source.Copy(ctx, "", fmt.Sprintf("%s--%s", classSource, classDest), dest)
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 			err = source.Copy(ctx, "dir", fmt.Sprintf("%s--%s", classSource, classDest), dest)
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 			err = source.Copy(ctx, "chunked", fmt.Sprintf("%s--%s", classSource, classDest), dest)
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 		}
 	}
 
@@ -480,39 +477,9 @@ func (s *StorageIntegrationSuite) TestCopying(c *check.C) {
 		slog.Info("Verify that files were successfully copied to each destination server", "source", classSource)
 		for classDest, dest := range dests {
 			// Files exist on destination
-			s.CheckFile(
-				c,
-				dest,
-				"Copy-Dst",
-				"",
-				fmt.Sprintf("%s--%s", classSource, classDest),
-				classSource,
-				classDest,
-				int64(len(testAssetData)+len(classSource)-2),
-				false,
-			)
-			s.CheckFile(
-				c,
-				dest,
-				"Copy-Dst",
-				"dir",
-				fmt.Sprintf("%s--%s", classSource, classDest),
-				classSource,
-				classDest,
-				int64(len(testAssetData)+len(classSource)-2),
-				false,
-			)
-			s.CheckFile(
-				c,
-				dest,
-				"Copy-Dst",
-				"chunked",
-				fmt.Sprintf("%s--%s", classSource, classDest),
-				classSource,
-				classDest,
-				1953,
-				true,
-			)
+			s.CheckFile(dest, "Copy-Dst", "", fmt.Sprintf("%s--%s", classSource, classDest), classSource, classDest, int64(len(testAssetData)+len(classSource)-2), false)
+			s.CheckFile(dest, "Copy-Dst", "dir", fmt.Sprintf("%s--%s", classSource, classDest), classSource, classDest, int64(len(testAssetData)+len(classSource)-2), false)
+			s.CheckFile(dest, "Copy-Dst", "chunked", fmt.Sprintf("%s--%s", classSource, classDest), classSource, classDest, 1953, true)
 		}
 	}
 
@@ -521,39 +488,9 @@ func (s *StorageIntegrationSuite) TestCopying(c *check.C) {
 		slog.Info("Verify that original files still remain on the server", "source", classSource)
 		for classDest := range dests {
 			// Files still exist on source
-			s.CheckFile(
-				c,
-				source,
-				"Copy-Src",
-				"",
-				fmt.Sprintf("%s--%s", classSource, classDest),
-				classSource,
-				classSource,
-				int64(len(testAssetData)+len(classSource)-2),
-				false,
-			)
-			s.CheckFile(
-				c,
-				source,
-				"Copy-Src",
-				"dir",
-				fmt.Sprintf("%s--%s", classSource, classDest),
-				classSource,
-				classSource,
-				int64(len(testAssetData)+len(classSource)-2),
-				false,
-			)
-			s.CheckFile(
-				c,
-				source,
-				"Copy-Src",
-				"chunked",
-				fmt.Sprintf("%s--%s", classSource, classDest),
-				classSource,
-				classSource,
-				1953,
-				true,
-			)
+			s.CheckFile(source, "Copy-Src", "", fmt.Sprintf("%s--%s", classSource, classDest), classSource, classSource, int64(len(testAssetData)+len(classSource)-2), false)
+			s.CheckFile(source, "Copy-Src", "dir", fmt.Sprintf("%s--%s", classSource, classDest), classSource, classSource, int64(len(testAssetData)+len(classSource)-2), false)
+			s.CheckFile(source, "Copy-Src", "chunked", fmt.Sprintf("%s--%s", classSource, classDest), classSource, classSource, 1953, true)
 		}
 	}
 
@@ -561,16 +498,16 @@ func (s *StorageIntegrationSuite) TestCopying(c *check.C) {
 	for classSource, source := range sources {
 		slog.Info("Verify enumeration on the source server", "source", classSource)
 		items, err := source.Enumerate(ctx)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		// Each source should have three files for each destination
-		c.Assert(items, check.HasLen, len(dests)*3)
+		s.Require().Len(items, len(dests)*3)
 	}
 	for classDest, dest := range dests {
 		slog.Info("Verify enumeration on the destination server", "dest", classDest)
 		items, err := dest.Enumerate(ctx)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		// Each destination should have three files from each source
-		c.Assert(items, check.HasLen, len(sources)*3)
+		s.Require().Len(items, len(sources)*3)
 	}
 
 	// Test Removal
@@ -578,16 +515,16 @@ func (s *StorageIntegrationSuite) TestCopying(c *check.C) {
 		slog.Info("Verify forced removal of assets on the source server", "source", classSource)
 		for classDest := range dests {
 			err := source.Remove(ctx, "", fmt.Sprintf("%s--%s", classSource, classDest))
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 			err = source.Remove(ctx, "dir", fmt.Sprintf("%s--%s", classSource, classDest))
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 			err = source.Remove(ctx, "chunked", fmt.Sprintf("%s--%s", classSource, classDest))
-			c.Assert(err, check.IsNil)
+			s.Require().NoError(err)
 		}
 		items, err := source.Enumerate(ctx)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		// Each source now have zero assets
-		c.Assert(items, check.HasLen, 0)
+		s.Require().Len(items, 0)
 	}
 }
 
@@ -596,19 +533,23 @@ func (s *StorageIntegrationSuite) TestCopying(c *check.C) {
 //
 // Run with (against local MinIO instance):
 //
-//	`MODULE=pkg/rsstorage/internal/integration_test just test-integration -v github.com/rstudio/platform-lib/pkg/rsstorage/internal/integration_test -check.f=S3IntegrationSuite`
+//	`just test-integration -v ./pkg/rsstorage/internal/integration_test/... -run TestS3IntegrationSuite`
 //
 // To run against your own AWS S3 bucket:
 //
 //	First, customize the variables in the test below as noted. Then, run:
-//	  `MODULE=pkg/rsstorage/internal/integration_test DEF_TEST_ARGS="-v" just test github.com/rstudio/platform-lib/pkg/rsstorage/internal/integration_test -check.f=S3IntegrationSuite`
-type S3IntegrationSuite struct{}
+//	  `DEF_TEST_ARGS="-v" just test ./pkg/rsstorage/internal/integration_test/... -run TestS3IntegrationSuite`
+type S3IntegrationSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&S3IntegrationSuite{})
+func TestS3IntegrationSuite(t *testing.T) {
+	suite.Run(t, &S3IntegrationSuite{})
+}
 
-func (s *S3IntegrationSuite) SetUpSuite(c *check.C) {
+func (s *S3IntegrationSuite) SetupSuite() {
 	if testing.Short() {
-		c.Skip("skipping s3 integration tests because -short was provided")
+		s.T().Skip("skipping s3 integration tests because -short was provided")
 	}
 }
 
@@ -617,9 +558,9 @@ var minioEndpoint = "http://minio:9000"
 // Use this variable for customizing the AWS endpoint for debugging
 // var awsEndpoint = ""
 
-func (s *S3IntegrationSuite) TestPopulateServerSetHang(c *check.C) {
+func (s *S3IntegrationSuite) TestPopulateServerSetHang() {
 	ctx := context.Background()
-	defer leaktest.Check(c)
+	defer leaktest.Check(s.T())()
 
 	// Customize these as needed for your environment
 	// endpoint := awsEndpoint // AWS
@@ -648,8 +589,8 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHang(c *check.C) {
 			//Logger:          logging.NewStandardLogger(os.Stdout),
 		},
 	))
-	c.Assert(err, check.IsNil)
-	c.Assert(s3Svc, check.NotNil)
+	s.Require().NoError(err)
+	s.Require().NotNil(s3Svc)
 
 	// Create S3 bucket if using local MinIO Server
 	if endpoint == minioEndpoint {
@@ -662,10 +603,10 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHang(c *check.C) {
 				err = nil
 			}
 		}
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		defer func() {
 			_, deleteErr := s3Svc.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String(bucket)})
-			c.Assert(deleteErr, check.IsNil)
+			s.Require().NoError(deleteErr)
 		}()
 	}
 
@@ -710,7 +651,7 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHang(c *check.C) {
 			defer func(gzw *gzip.Writer) {
 				closeErr := gzw.Close()
 				if closeErr != nil {
-					c.Assert(closeErr, check.IsNil)
+					s.Require().NoError(closeErr)
 				}
 			}(gzw)
 			return "", "", nil
@@ -725,9 +666,10 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHang(c *check.C) {
 		defer close(failed)
 		slog.Info("put: adding an item to S3 in a separate goroutine")
 		// Put an item into S3. This will fail
-		_, _, err = s3Server.Put(ctx, resolver("test-failure"), "", itemAddress)
-		c.Assert(err, check.NotNil)
-		c.Assert(strings.HasSuffix(err.Error(), "failure resolving data"), check.Equals, true)
+		_, _, putErr := s3Server.Put(ctx, resolver("test-failure"), "", itemAddress)
+		if s.Error(putErr) {
+			s.True(strings.HasSuffix(putErr.Error(), "failure resolving data"), putErr.Error())
+		}
 	}()
 
 	// Don't attempt anything until we've started attempting to write to S3
@@ -737,8 +679,8 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHang(c *check.C) {
 	// Check to see if we can find the item that we're writing
 	slog.Info("get: attempting to get item that is being written")
 	_, _, _, _, ok, err := s3Server.Get(ctx, "", itemAddress)
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, false)
+	s.NoError(err)
+	s.False(ok)
 
 	// Notify the writer/resolver to fail now
 	close(end)
@@ -748,13 +690,13 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHang(c *check.C) {
 
 	// Check again to see if we can find the failed item.
 	_, _, _, _, ok, err = s3Server.Get(ctx, "", itemAddress)
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, false)
+	s.NoError(err)
+	s.False(ok)
 }
 
-func (s *S3IntegrationSuite) TestPopulateServerSetHangChunked(c *check.C) {
+func (s *S3IntegrationSuite) TestPopulateServerSetHangChunked() {
 	ctx := context.Background()
-	defer leaktest.Check(c)
+	defer leaktest.Check(s.T())()
 
 	// Customize these as needed for your environment
 	//endpoint := awsEndpoint // AWS
@@ -788,8 +730,8 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHangChunked(c *check.C) {
 			//Logger:             logging.NewStandardLogger(os.Stdout),
 		},
 	))
-	c.Assert(err, check.IsNil)
-	c.Assert(s3Svc, check.NotNil)
+	s.Require().NoError(err)
+	s.Require().NotNil(s3Svc)
 
 	// Create S3 bucket if using local MinIO Server
 	if endpoint == minioEndpoint {
@@ -803,19 +745,19 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHangChunked(c *check.C) {
 				err = nil
 			}
 		}
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 		defer func() {
 
 			resp, s3Err := s3Svc.ListObjects(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket)})
-			c.Assert(s3Err, check.IsNil)
+			s.Require().NoError(s3Err)
 
 			for _, obj := range resp.Contents {
 				_, delErr := s3Svc.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: obj.Key})
-				c.Assert(delErr, check.IsNil)
+				s.Require().NoError(delErr)
 			}
 
 			_, deleteErr := s3Svc.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String(bucket)})
-			c.Assert(deleteErr, check.IsNil)
+			s.Require().NoError(deleteErr)
 		}()
 	}
 
@@ -863,7 +805,7 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHangChunked(c *check.C) {
 			defer func(gzw *gzip.Writer) {
 				closeErr := gzw.Close()
 				if closeErr != nil {
-					c.Assert(closeErr, check.IsNil)
+					s.Require().NoError(closeErr)
 				}
 			}(gzw)
 			return "", "", nil
@@ -878,8 +820,8 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHangChunked(c *check.C) {
 		defer close(failed)
 		slog.Info("put: adding a chunked item to S3 in a separate goroutine")
 		// Put an item into S3. This will fail
-		_, _, err = s3Server.PutChunked(ctx, resolver("test-failure"), "", itemAddress, 100*1024)
-		c.Assert(err, check.ErrorMatches, "failure resolving data")
+		_, _, putErr := s3Server.PutChunked(ctx, resolver("test-failure"), "", itemAddress, 100*1024)
+		s.EqualError(putErr, "failure resolving data")
 	}()
 
 	// Don't attempt anything until we've started attempting to write to S3
@@ -889,9 +831,16 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHangChunked(c *check.C) {
 	// Check to see if we can find the item that we're writing. Since this
 	// is chunked data, it should appear now, even though it is incomplete.
 	slog.Info("get: attempting to get item that is being written")
-	_, _, _, _, ok, err := s3Server.Get(ctx, "", itemAddress)
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, true)
+	// The chunked read waits for chunks that the failed write never makes.
+	// Cancel its context when the test ends, so that the read stops.
+	getCtx, cancelGet := context.WithCancel(ctx)
+	defer cancelGet()
+	rc, _, _, _, ok, err := s3Server.Get(getCtx, "", itemAddress)
+	s.NoError(err)
+	s.True(ok)
+	if rc != nil {
+		defer rc.Close()
+	}
 
 	// Notify the writer/resolver to fail now
 	close(end)
@@ -902,6 +851,6 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHangChunked(c *check.C) {
 	// Check again to see if we can find the failed item. It should have been
 	// cleaned up when the Put failed.
 	_, _, _, _, ok, err = s3Server.Get(ctx, "", itemAddress)
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, false)
+	s.NoError(err)
+	s.False(ok)
 }
