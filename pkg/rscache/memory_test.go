@@ -10,7 +10,7 @@ import (
 	"io/ioutil"
 	"time"
 
-	"github.com/dgraph-io/ristretto"
+	"github.com/dgraph-io/ristretto/v2"
 	"github.com/rstudio/platform-lib/v4/pkg/rscache/test"
 	"gopkg.in/check.v1"
 )
@@ -22,7 +22,7 @@ var _ = check.Suite(&MemoryCacheSuite{})
 
 func (s *MemoryCacheSuite) TestNew(c *check.C) {
 	dur := time.Hour * 2
-	rc, err := ristretto.NewCache(&ristretto.Config{
+	rc, err := ristretto.NewCache(&ristretto.Config[string, any]{
 		NumCounters: 100,
 		MaxCost:     1000,
 		BufferItems: 64,
@@ -62,7 +62,7 @@ func pollingGet(address string, obj interface{}, m MemoryCache) (value *CacheRet
 
 func (s *MemoryCacheSuite) TestCacheStream(c *check.C) {
 	dur := time.Hour
-	rc, err := ristretto.NewCache(&ristretto.Config{
+	rc, err := ristretto.NewCache(&ristretto.Config[string, any]{
 		NumCounters: 100,
 		MaxCost:     1000,
 		BufferItems: 64,
@@ -103,7 +103,7 @@ func (s *MemoryCacheSuite) TestCacheStream(c *check.C) {
 
 func (s *MemoryCacheSuite) TestCacheObject(c *check.C) {
 	dur := time.Hour
-	rc, err := ristretto.NewCache(&ristretto.Config{
+	rc, err := ristretto.NewCache(&ristretto.Config[string, any]{
 		NumCounters: 100,
 		MaxCost:     1000,
 		BufferItems: 64,
@@ -156,7 +156,7 @@ type unregisteredItem struct {
 }
 
 func (s *MemoryCacheSuite) TestPutUnencodableObjectNotStored(c *check.C) {
-	rc, err := ristretto.NewCache(&ristretto.Config{
+	rc, err := ristretto.NewCache(&ristretto.Config[string, any]{
 		NumCounters: 100,
 		MaxCost:     1000,
 		BufferItems: 64,
@@ -185,7 +185,7 @@ func (r *closeTrackingReader) Close() error {
 }
 
 func (s *MemoryCacheSuite) TestPutClosesReader(c *check.C) {
-	rc, err := ristretto.NewCache(&ristretto.Config{
+	rc, err := ristretto.NewCache(&ristretto.Config[string, any]{
 		NumCounters: 100,
 		MaxCost:     1000,
 		BufferItems: 64,

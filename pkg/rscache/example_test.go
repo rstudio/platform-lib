@@ -11,7 +11,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/dgraph-io/ristretto"
+	"github.com/dgraph-io/ristretto/v2"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rscache"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
@@ -165,7 +165,7 @@ func ExampleNewMemoryBackedFileCache() {
 	defer cleanup()
 
 	// The memory cache is a ristretto cache that you create and own.
-	rc, err := ristretto.NewCache(&ristretto.Config{
+	rc, err := ristretto.NewCache(&ristretto.Config[string, any]{
 		NumCounters: 1000,
 		MaxCost:     1 << 20,
 		BufferItems: 64,
@@ -231,7 +231,7 @@ func ExampleMemoryBackedFileCache_GetObject() {
 	}
 	defer cleanup()
 
-	rc, err := ristretto.NewCache(&ristretto.Config{
+	rc, err := ristretto.NewCache(&ristretto.Config[string, any]{
 		NumCounters: 1000,
 		MaxCost:     1 << 20,
 		BufferItems: 64,
