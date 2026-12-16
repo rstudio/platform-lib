@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dgraph-io/ristretto"
+	"github.com/dgraph-io/ristretto/v2"
 	"github.com/rstudio/platform-lib/v4/pkg/rscache"
 	"github.com/rstudio/platform-lib/v4/pkg/rscache/test"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/servers/file"
@@ -218,7 +218,7 @@ func (s *MemoryCacheIntegrationSuite) TestInMemoryCaching(c *check.C) {
 	// Create an in-memory cache that is just large enough to hold 64 entries
 	maxCost := entrySize * 64
 	slog.Info("Creating cache", "maxCost", maxCost)
-	rc, err := ristretto.NewCache(&ristretto.Config{
+	rc, err := ristretto.NewCache(&ristretto.Config[string, any]{
 		NumCounters: 1000,
 		MaxCost:     maxCost,
 		BufferItems: 64,
