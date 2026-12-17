@@ -651,7 +651,7 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHang() {
 			defer func(gzw *gzip.Writer) {
 				closeErr := gzw.Close()
 				if closeErr != nil {
-					s.Require().NoError(closeErr)
+					s.NoError(closeErr)
 				}
 			}(gzw)
 			return "", "", nil
@@ -805,7 +805,7 @@ func (s *S3IntegrationSuite) TestPopulateServerSetHangChunked() {
 			defer func(gzw *gzip.Writer) {
 				closeErr := gzw.Close()
 				if closeErr != nil {
-					s.Require().NoError(closeErr)
+					s.NoError(closeErr)
 				}
 			}(gzw)
 			return "", "", nil

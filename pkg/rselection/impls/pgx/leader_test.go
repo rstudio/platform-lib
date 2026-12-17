@@ -158,7 +158,9 @@ func (s *LeaderSuite) TestLeaderLeadStartStopSelfAware() {
 		s.NoError(leadErr)
 	}()
 
-	// Should have sent one ping
+	// Should have sent two pings, one on each channel. Notify appends before it
+	// signals, so wait for both signals before checking the length.
+	<-waitCh
 	<-waitCh
 	s.Require().Len(notifier.messages(), 2)
 

@@ -124,5 +124,5 @@ func (s *SweeperSuite) TestSweepDeleteErrRollsBack() {
 	q.Run(context.Background())
 
 	s.Require().Equal(1, cstore.completeCalled)
-	s.Require().Equal(deleteErr, cstore.completedWith, "a failed permit delete must roll the sweep back, not commit it")
+	s.Require().ErrorIs(cstore.completedWith, deleteErr, "a failed permit delete must roll the sweep back, not commit it")
 }
