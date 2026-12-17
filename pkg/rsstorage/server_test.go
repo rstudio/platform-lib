@@ -5,11 +5,13 @@ package rsstorage
 import (
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+type ServerSuite struct {
+	suite.Suite
+}
 
-type ServerSuite struct{}
-
-var _ = check.Suite(&ServerSuite{})
+func TestServerSuite(t *testing.T) {
+	suite.Run(t, &ServerSuite{})
+}

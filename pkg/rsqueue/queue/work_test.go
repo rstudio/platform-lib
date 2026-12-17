@@ -4,45 +4,50 @@ package queue
 
 import (
 	"context"
+	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-type WorkSuite struct{}
+type WorkSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&WorkSuite{})
+func TestWorkSuite(t *testing.T) {
+	suite.Run(t, &WorkSuite{})
+}
 
-func (s *WorkSuite) TestNewRecursionContext(c *check.C) {
+func (s *WorkSuite) TestNewRecursionContext() {
 	recurse := func(run func()) {}
 	ctx := context.Background()
 	ctx = ContextWithRecursion(ctx, 4, recurse)
 	val := ctx.Value(CtxRecurse)
-	c.Assert(val, check.NotNil)
+	s.Require().NotNil(val)
 	r, ok := val.(*CtxRecurseData)
-	c.Assert(ok, check.Equals, true)
-	c.Assert(r, check.FitsTypeOf, &CtxRecurseData{})
-	c.Assert(r.Recurse, check.NotNil)
-	c.Assert(r.WorkType, check.Equals, uint64(4))
+	s.Require().True(ok)
+	s.Require().IsType(&CtxRecurseData{}, r)
+	s.Require().NotNil(r.Recurse)
+	s.Require().Equal(uint64(4), r.WorkType)
 }
 
-func (s *WorkSuite) TestNewRecursionAllowedContext(c *check.C) {
+func (s *WorkSuite) TestNewRecursionAllowedContext() {
 	ctx := context.Background()
 	val := ctx.Value(CtxAllowsRecursion)
-	c.Assert(val, check.IsNil)
+	s.Require().Nil(val)
 
 	ctx = ContextWithExpectedRecursion(ctx)
 	val = ctx.Value(CtxAllowsRecursion)
-	c.Assert(val, check.NotNil)
+	s.Require().NotNil(val)
 	bVal, ok := val.(bool)
-	c.Assert(ok, check.Equals, true)
-	c.Assert(bVal, check.Equals, true)
+	s.Require().True(ok)
+	s.Require().True(bVal)
 }
 
-func (s *WorkSuite) TestNewRecurser(c *check.C) {
+func (s *WorkSuite) TestNewRecurser() {
 	r := NewOptionalRecurser(OptionalRecurserConfig{FatalRecurseCheck: true})
-	c.Check(r, check.DeepEquals, &OptionalRecurser{
+	s.Equal(&OptionalRecurser{
 		fatalRecurseCheck: true,
-	})
+	}, r)
 }
 
 type worker struct {
@@ -59,22 +64,22 @@ func (w *worker) recurse(run func()) {
 	w.recursed = true
 }
 
-func (s *WorkSuite) TestOptionallyRecurse(c *check.C) {
+func (s *WorkSuite) TestOptionallyRecurse() {
 	w := &worker{}
 	r := &OptionalRecurser{}
 	ctx := context.Background()
 	r.OptionallyRecurse(ctx, w.work)
-	c.Assert(w.done, check.Equals, true)
-	c.Assert(w.recursed, check.Equals, false)
+	s.Require().True(w.done)
+	s.Require().False(w.recursed)
 
 	w = &worker{}
 	ctx = ContextWithRecursion(ctx, 4, w.recurse)
 	r.OptionallyRecurse(ctx, w.work)
-	c.Assert(w.done, check.Equals, true)
-	c.Assert(w.recursed, check.Equals, true)
+	s.Require().True(w.done)
+	s.Require().True(w.recursed)
 
 	ctx = ContextWithRecursion(ctx, 5, w.recurse)
 	r.OptionallyRecurse(ctx, w.work)
-	c.Assert(w.done, check.Equals, true)
-	c.Assert(w.recursed, check.Equals, true)
+	s.Require().True(w.done)
+	s.Require().True(w.recursed)
 }

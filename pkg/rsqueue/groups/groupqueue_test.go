@@ -5,11 +5,13 @@ package groups
 import (
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+type GroupQueueSuite struct {
+	suite.Suite
+}
 
-type GroupQueueSuite struct{}
-
-var _ = check.Suite(&GroupQueueSuite{})
+func TestGroupQueueSuite(t *testing.T) {
+	suite.Run(t, &GroupQueueSuite{})
+}

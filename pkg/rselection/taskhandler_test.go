@@ -5,17 +5,22 @@ package rselection
 import (
 	"context"
 	"fmt"
+	"testing"
 	"time"
 
 	"github.com/fortytw2/leaktest"
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/broadcaster"
-	"gopkg.in/check.v1"
 )
 
 type TaskHandlerSuite struct {
+	suite.Suite
 }
 
-var _ = check.Suite(&TaskHandlerSuite{})
+func TestTaskHandlerSuite(t *testing.T) {
+	suite.Run(t, &TaskHandlerSuite{})
+}
 
 // An example scheduled task
 type TestTask struct {
@@ -51,22 +56,39 @@ func (t *TestTaskPersistent) Run(ctx context.Context, b broadcaster.Broadcaster)
 	}
 }
 
-func (s *TaskHandlerSuite) TestRegisterAfterHandleFatals(c *check.C) {
-	defer leaktest.Check(c)
+func (s *TaskHandlerSuite) TestRegisterAfterHandleFatals() {
+	defer leaktest.Check(s.T())()
 
 	handler := NewGenericTaskHandler(GenericTaskHandlerConfig{})
 	handler.Handle(nil)
 
 	// Registering a task after Handle() should fatal.
-	// Capture log.Fatalf by replacing it temporarily.
+	// Capture log.Fatalf by replacing it temporarily. log.Fatalf never
+	// returns, so the replacement panics and the test recovers. Then Register
+	// stops at the fatal call, as it does in production, and does not change
+	// the tasks that the Handle goroutine reads.
+	type fatalCall struct{ msg string }
 	var fatalMsg string
 	origFatalf := logFatalf
 	logFatalf = func(format string, v ...interface{}) {
-		fatalMsg = fmt.Sprintf(format, v...)
+		panic(fatalCall{msg: fmt.Sprintf(format, v...)})
 	}
 	defer func() { logFatalf = origFatalf }()
 
-	handler.Register("late-task", &TestTask{
+	register := func(name string, task Task) {
+		defer func() {
+			if r := recover(); r != nil {
+				call, ok := r.(fatalCall)
+				if !ok {
+					panic(r)
+				}
+				fatalMsg = call.msg
+			}
+		}()
+		handler.Register(name, task)
+	}
+
+	register("late-task", &TestTask{
 		GenericTask: GenericTask{
 			TaskName: "late-task",
 			TaskType: TaskTypeScheduled,
@@ -78,12 +100,12 @@ func (s *TaskHandlerSuite) TestRegisterAfterHandleFatals(c *check.C) {
 		n:   make(chan bool),
 	})
 
-	c.Assert(fatalMsg, check.Matches, `.*registered after Handle\(\).*`)
+	s.Require().Contains(fatalMsg, "registered after Handle()")
 	handler.Stop()
 }
 
-func (s *TaskHandlerSuite) TestGenericTaskHandler(c *check.C) {
-	defer leaktest.Check(c)
+func (s *TaskHandlerSuite) TestGenericTaskHandler() {
+	defer leaktest.Check(s.T())()
 
 	// This is a persistent task that will run until the task handler is stopped.
 	persistentTaskDone := make(chan struct{})
@@ -144,20 +166,20 @@ func (s *TaskHandlerSuite) TestGenericTaskHandler(c *check.C) {
 	scheduledTaskTick <- time.Now()
 	<-taskDone
 	// Check that the scheduled task indeed ran the expected number of times.
-	c.Assert(ran, check.Equals, 2)
+	s.Require().Equal(2, ran)
 
 	// Make sure the persistent task is still running
 	persistentTaskInProgress <- true
 	ok := <-persistentTaskInProgress
-	c.Assert(ok, check.Equals, true)
+	s.Require().True(ok)
 
 	// Stop and wait for the persistent task to stop
 	handler.Stop()
 	<-persistentTaskDone
 }
 
-func (s *TaskHandlerSuite) TestOnTaskRunFires(c *check.C) {
-	defer leaktest.Check(c)
+func (s *TaskHandlerSuite) TestOnTaskRunFires() {
+	defer leaktest.Check(s.T())()
 
 	var ran int
 	taskDone := make(chan bool)
@@ -195,12 +217,12 @@ func (s *TaskHandlerSuite) TestOnTaskRunFires(c *check.C) {
 
 	tick <- time.Now()
 	<-taskDone
-	c.Assert(<-names, check.Equals, "one")
+	s.Require().Equal("one", <-names)
 
 	handler.Stop()
 }
 
-func (s *TaskHandlerSuite) TestStopBeforeHandle(c *check.C) {
+func (s *TaskHandlerSuite) TestStopBeforeHandle() {
 	handler := NewGenericTaskHandler(GenericTaskHandlerConfig{})
 
 	// Stopping a handler that never started must not panic.

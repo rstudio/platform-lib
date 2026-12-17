@@ -3,20 +3,26 @@ package listener
 // Copyright (C) 2022 by RStudio, PBC.
 
 import (
-	"gopkg.in/check.v1"
+	"testing"
+
+	"github.com/stretchr/testify/suite"
 )
 
-type IPReporterSuite struct{}
-
-var _ = check.Suite(&IPReporterSuite{})
-
-func (s *IPReporterSuite) TestNewIPCache(c *check.C) {
-	ipRep := &TestIPReporter{}
-	result := NewIPCache(ipRep)
-	c.Check(result, check.NotNil)
+type IPReporterSuite struct {
+	suite.Suite
 }
 
-func (s *IPReporterSuite) TestIP(c *check.C) {
+func TestIPReporterSuite(t *testing.T) {
+	suite.Run(t, &IPReporterSuite{})
+}
+
+func (s *IPReporterSuite) TestNewIPCache() {
+	ipRep := &TestIPReporter{}
+	result := NewIPCache(ipRep)
+	s.NotNil(result)
+}
+
+func (s *IPReporterSuite) TestIP() {
 	cases := []struct {
 		ip       string
 		expected string
@@ -41,11 +47,11 @@ func (s *IPReporterSuite) TestIP(c *check.C) {
 	}
 	for _, i := range cases {
 		ipRep.Ip = i.ip
-		c.Check(p.IP(), check.Equals, i.expected)
+		s.Equal(i.expected, p.IP())
 	}
 }
 
-func (s *IPReporterSuite) TestStillValidIP(c *check.C) {
+func (s *IPReporterSuite) TestStillValidIP() {
 	p := &IPCache{}
 
 	tests := []struct {
@@ -62,6 +68,6 @@ func (s *IPReporterSuite) TestStillValidIP(c *check.C) {
 	}
 
 	for _, test := range tests {
-		c.Check(p.stillValidIP(test.ip), check.Equals, test.want)
+		s.Equal(test.want, p.stillValidIP(test.ip))
 	}
 }

@@ -10,15 +10,14 @@ import (
 	"time"
 
 	"github.com/fortytw2/leaktest"
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/broadcaster"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listeners/local"
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/permit"
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/queue"
-	"gopkg.in/check.v1"
 )
-
-func TestPackage(t *testing.T) { check.TestingT(t) }
 
 type fakePermit struct {
 	permitId permit.Permit
@@ -170,11 +169,15 @@ func (f *fakeMonitor) Check(ctx context.Context, permitId uint64, created time.T
 	return f.result
 }
 
-type QueuePermitMonitorSuite struct{}
+type QueuePermitMonitorSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&QueuePermitMonitorSuite{})
+func TestQueuePermitMonitorSuite(t *testing.T) {
+	suite.Run(t, &QueuePermitMonitorSuite{})
+}
 
-func (s *QueuePermitMonitorSuite) TestNew(c *check.C) {
+func (s *QueuePermitMonitorSuite) TestNew() {
 	cstore := &QueueTestStore{}
 	m := NewDatabaseQueueMonitorTask(DatabaseQueueMonitorTaskConfig{
 		QueueName:                 "test",
@@ -182,16 +185,16 @@ func (s *QueuePermitMonitorSuite) TestNew(c *check.C) {
 		QueueStore:                cstore,
 		NotifyTypePermitExtension: 8,
 	})
-	c.Assert(m, check.DeepEquals, &DatabaseQueueMonitorTask{
+	s.Require().Equal(&DatabaseQueueMonitorTask{
 		sweepAge:                  time.Minute,
 		cstore:                    cstore,
 		notifyTypePermitExtension: 8,
 		queueName:                 "test",
-	})
+	}, m)
 }
 
-func (s *QueuePermitMonitorSuite) TestRun(c *check.C) {
-	defer leaktest.Check(c)
+func (s *QueuePermitMonitorSuite) TestRun() {
+	defer leaktest.Check(s.T())()
 	ctx := context.Background()
 
 	ch := make(chan listener.Notification)
@@ -216,31 +219,31 @@ func (s *QueuePermitMonitorSuite) TestRun(c *check.C) {
 
 	// Check the map
 	b := m.Check(ctx, 123, time.Time{}, time.Minute)
-	c.Assert(b, check.Equals, true)
+	s.Require().True(b)
 
 	// Check for a value that does not exist in the map
 	b = m.Check(ctx, 456, time.Time{}, time.Minute)
-	c.Assert(b, check.Equals, false)
+	s.Require().False(b)
 
 	// Check for a value that does not exist in the map, but was created recently
 	b = m.Check(ctx, 456, time.Now(), time.Minute)
-	c.Assert(b, check.Equals, true)
+	s.Require().True(b)
 
 	// Send a notification
 	ch <- queue.NewQueuePermitExtendNotification(456, 8)
 	b = m.Check(ctx, 456, time.Time{}, time.Minute)
-	c.Assert(b, check.Equals, true)
+	s.Require().True(b)
 
 	// Check for a value that does not exist in the map, but right after the
 	// service started. This will return true since the service has not been
 	// running for as long as the 1 minute maxAge parameter.
 	m.started = time.Now().Add(-time.Second * 30)
 	b = m.Check(ctx, 789, time.Time{}, time.Minute)
-	c.Assert(b, check.Equals, true)
+	s.Require().True(b)
 }
 
-func (s *QueuePermitMonitorSuite) TestRunDrain(c *check.C) {
-	defer leaktest.Check(c)
+func (s *QueuePermitMonitorSuite) TestRunDrain() {
+	defer leaktest.Check(s.T())()
 
 	ch := make(chan listener.Notification)
 	nb := &fakeBroadcaster{
@@ -258,12 +261,12 @@ func (s *QueuePermitMonitorSuite) TestRunDrain(c *check.C) {
 
 	// Checks all return false since the service is stopped
 	b := m.Check(ctx, 123, time.Time{}, time.Minute)
-	c.Assert(b, check.Equals, false)
+	s.Require().False(b)
 	b = m.Check(ctx, 456, time.Time{}, time.Minute)
-	c.Assert(b, check.Equals, false)
+	s.Require().False(b)
 }
 
-func (s *QueuePermitMonitorSuite) TestCheck(c *check.C) {
+func (s *QueuePermitMonitorSuite) TestCheck() {
 	checkCh := make(chan permitCheck)
 	defer close(checkCh)
 	m := &DatabaseQueueMonitorTask{
@@ -290,11 +293,11 @@ func (s *QueuePermitMonitorSuite) TestCheck(c *check.C) {
 	}()
 
 	r := m.Check(context.Background(), 123, time.Time{}, time.Minute)
-	c.Assert(r, check.Equals, true)
+	s.Require().True(r)
 	r = m.Check(context.Background(), 456, time.Time{}, time.Minute)
-	c.Assert(r, check.Equals, false)
+	s.Require().False(r)
 }
-func (s *QueuePermitMonitorSuite) TestSweep(c *check.C) {
+func (s *QueuePermitMonitorSuite) TestSweep() {
 	m := &DatabaseQueueMonitorTask{
 		sweepAge: time.Minute,
 	}
@@ -315,19 +318,19 @@ func (s *QueuePermitMonitorSuite) TestSweep(c *check.C) {
 
 	// Sweep should remove time t2 since it is older than one minute.
 	m.sweep(now, permitMap)
-	c.Assert(permitMap, check.DeepEquals, map[uint64]time.Time{
+	s.Require().Equal(map[uint64]time.Time{
 		123: t1,
-	})
+	}, permitMap)
 }
 
-func (s *QueuePermitMonitorSuite) TestRefreshPermitMap(c *check.C) {
+func (s *QueuePermitMonitorSuite) TestRefreshPermitMap() {
 	ctx := context.Background()
 	m := &DatabaseQueueMonitorTask{
 		cstore: &QueueTestStore{},
 	}
 	fakePermitMap := map[uint64]time.Time{}
 	m.refreshPermitMap(ctx, fakePermitMap)
-	c.Check(len(fakePermitMap), check.Equals, 0)
+	s.Len(fakePermitMap, 0)
 
 	// Map should acquire missing permits from the store
 	fakeStore := &QueueTestStore{
@@ -338,7 +341,7 @@ func (s *QueuePermitMonitorSuite) TestRefreshPermitMap(c *check.C) {
 
 	m.cstore = fakeStore
 	m.refreshPermitMap(ctx, fakePermitMap)
-	c.Check(len(fakePermitMap), check.Equals, 1)
+	s.Len(fakePermitMap, 1)
 
 	// Transient failure should not disrupt permitMap
 	fakeStore = &QueueTestStore{
@@ -347,5 +350,5 @@ func (s *QueuePermitMonitorSuite) TestRefreshPermitMap(c *check.C) {
 
 	m.cstore = fakeStore
 	m.refreshPermitMap(ctx, fakePermitMap)
-	c.Check(len(fakePermitMap), check.Equals, 1)
+	s.Len(fakePermitMap, 1)
 }

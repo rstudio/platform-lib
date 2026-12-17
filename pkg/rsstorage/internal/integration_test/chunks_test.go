@@ -15,12 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/fortytw2/leaktest"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/internal"
@@ -32,33 +31,36 @@ import (
 )
 
 type ChunksIntegrationSuite struct {
+	suite.Suite
+
 	pool          *pgxpool.Pool
 	tempdirhelper servertest.TempDirHelper
 }
 
-var _ = check.Suite(&ChunksIntegrationSuite{})
+func TestChunksIntegrationSuite(t *testing.T) {
+	suite.Run(t, &ChunksIntegrationSuite{})
+}
 
-func (s *ChunksIntegrationSuite) SetUpTest(c *check.C) {
+func (s *ChunksIntegrationSuite) SetupTest() {
 	var err error
 	dbname := strings.ToLower(internal.RandomString(16)) // databases must be lower case
 	if !testing.Short() {
 		s.pool, err = EphemeralPostgresPool(dbname)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 	}
 
-	c.Assert(s.tempdirhelper.SetUp(), check.IsNil)
+	s.Require().Nil(s.tempdirhelper.SetUp())
 }
 
-func (s *ChunksIntegrationSuite) TearDownTest(c *check.C) {
-	c.Assert(s.tempdirhelper.TearDown(), check.IsNil)
+func (s *ChunksIntegrationSuite) TearDownTest() {
+	s.Require().Nil(s.tempdirhelper.TearDown())
 }
 
 // Creates a set of servers that cover all our supported storage subsystems.
 // In the tests, we'll typically create two server sets, one set as a source
 // set and another set as a destination set.
-func (s *ChunksIntegrationSuite) NewServerSet(c *check.C, class, prefix string) map[string]rsstorage.StorageServer {
+func (s *ChunksIntegrationSuite) NewServerSet(class, prefix string) map[string]rsstorage.StorageServer {
 	baseEndpoint := "http://minio:9000"
-	ctx := context.Background()
 	s3Svc, err := s3server.NewS3Wrapper(s3.New(
 		s3.Options{
 			Region:          "us-east-1",
@@ -68,15 +70,12 @@ func (s *ChunksIntegrationSuite) NewServerSet(c *check.C, class, prefix string) 
 			Credentials:     credentials.NewStaticCredentialsProvider("minio", "miniokey", ""),
 		},
 	))
-	c.Assert(err, check.IsNil)
-	c.Assert(s3Svc, check.NotNil)
+	s.Require().NoError(err)
+	s.Require().NotNil(s3Svc)
 
 	// Create S3 bucket
 	if !testing.Short() {
-		_, err := s3Svc.CreateBucket(ctx, &s3.CreateBucketInput{
-			Bucket: aws.String(class),
-		})
-		c.Assert(err, check.IsNil)
+		createTestBucket(s.T(), s3Svc, class)
 	}
 
 	// Prep store
@@ -86,7 +85,7 @@ func (s *ChunksIntegrationSuite) NewServerSet(c *check.C, class, prefix string) 
 
 	// Prep directory for file storage
 	dir, err := os.MkdirTemp(s.tempdirhelper.Dir(), "")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	wn := &servertest.DummyWaiterNotifier{
 		Ch: make(chan bool, 1),
@@ -135,21 +134,21 @@ func (s *ChunksIntegrationSuite) NewServerSet(c *check.C, class, prefix string) 
 }
 
 // This test will only validate File storage when used without Postgres and MinIO. To test
-// all services, use the `make test-integration` target. To run these tests only, use:
-// `MODULE=pkg/rsstorage/internal/integration_test just test-integration -v github.com/rstudio/platform-lib/pkg/rsstorage/internal/integration_test -check.f=ChunksIntegrationSuite`
-func (s *ChunksIntegrationSuite) TestWriteChunked(c *check.C) {
-	serverSet := s.NewServerSet(c, "chunks", "")
+// all services, use `just test-integration`. To run these tests only, use:
+// `just test-integration -v ./pkg/rsstorage/internal/integration_test/... -run TestChunksIntegrationSuite`
+func (s *ChunksIntegrationSuite) TestWriteChunked() {
+	serverSet := s.NewServerSet("chunks", "")
 	for key, server := range serverSet {
 		if testing.Short() && key != "file" {
 			slog.Info("skipping chunks integration tests because -short was provided", "server", key)
 		} else {
 			slog.Info("testing chunks integration tests", "server", key)
-			s.check(c, server)
+			s.check(server)
 		}
 	}
 }
 
-func (s *ChunksIntegrationSuite) check(c *check.C, chunkServer rsstorage.StorageServer) {
+func (s *ChunksIntegrationSuite) check(chunkServer rsstorage.StorageServer) {
 	ctx := context.Background()
 	wn := &servertest.DummyWaiterNotifier{
 		Ch: make(chan bool, 1),
@@ -171,7 +170,7 @@ func (s *ChunksIntegrationSuite) check(c *check.C, chunkServer rsstorage.Storage
 		return
 	}
 	err := cw.WriteChunked(ctx, "0a", "test-chunk", sz, resolveJunk)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	sz = uint64(len(servertest.TestDESC))
 
@@ -182,75 +181,79 @@ func (s *ChunksIntegrationSuite) check(c *check.C, chunkServer rsstorage.Storage
 	}
 
 	err = cw.WriteChunked(ctx, "0a", "test-chunk", sz, resolve)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Look for expected files in output directory
 	items, err := chunkServer.Enumerate(ctx)
-	c.Assert(err, check.IsNil)
-	c.Assert(items, check.DeepEquals, []types.StoredItem{
+	s.Require().NoError(err)
+	s.Require().Equal([]types.StoredItem{
 		{
 			Dir:     "0a",
 			Address: "test-chunk",
 			Chunked: true,
 		},
-	})
+	}, items)
 
 	// Verify info.json
 	infoFile, _, _, _, ok, err := chunkServer.Get(ctx, "0a/test-chunk", "info.json")
-	c.Assert(err, check.IsNil)
-	c.Assert(ok, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().True(ok)
 	info := types.ChunksInfo{}
 	dec := json.NewDecoder(infoFile)
 	err = dec.Decode(&info)
-	c.Assert(err, check.IsNil)
-	c.Check(time.Now().Sub(info.ModTime).Minutes() < 2, check.Equals, true)
+	s.Require().NoError(err)
+	s.True(time.Now().Sub(info.ModTime).Minutes() < 2)
 	info.ModTime = time.Time{}
-	c.Assert(info, check.DeepEquals, types.ChunksInfo{
+	s.Require().Equal(types.ChunksInfo{
 		ChunkSize: 5,
 		NumChunks: 391,
 		FileSize:  1953,
 		Complete:  true,
-	})
+	}, info)
 
 	// Read chunks and assemble them...
 	r, _, size, mod, err := cw.ReadChunked(ctx, "0a", "test-chunk")
-	c.Assert(err, check.IsNil)
-	c.Assert(size, check.Equals, int64(1953))
-	c.Assert(mod.IsZero(), check.Equals, false)
+	s.Require().NoError(err)
+	s.Require().Equal(int64(1953), size)
+	s.Require().False(mod.IsZero())
 	defer r.Close()
 
 	// ...while copying to buffer
 	b := &bytes.Buffer{}
 	n, err := io.Copy(b, r)
-	c.Assert(err, check.IsNil)
-	c.Assert(n, check.Equals, int64(1953))
+	s.Require().NoError(err)
+	s.Require().Equal(int64(1953), n)
 
 	// Check SHA of assembled chunks
 	sha := sha256.New()
 	_, err = sha.Write(b.Bytes())
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	assembledChecksum := hex.EncodeToString(sha.Sum(nil))
-	c.Assert(assembledChecksum, check.Equals, "b62eee53e57da53802a706f1ede904e0051675c981f9df5974b913bd76b1e8f8")
+	s.Require().Equal("b62eee53e57da53802a706f1ede904e0051675c981f9df5974b913bd76b1e8f8", assembledChecksum)
 }
 
 type ChunksPartialReadSuite struct {
+	suite.Suite
+
 	tempdirhelper servertest.TempDirHelper
 }
 
-var _ = check.Suite(&ChunksPartialReadSuite{})
-
-func (s *ChunksPartialReadSuite) SetUpSuite(c *check.C) {
-	c.Assert(s.tempdirhelper.SetUp(), check.IsNil)
+func TestChunksPartialReadSuite(t *testing.T) {
+	suite.Run(t, &ChunksPartialReadSuite{})
 }
 
-func (s *ChunksPartialReadSuite) TearDownSuite(c *check.C) {
-	c.Assert(s.tempdirhelper.TearDown(), check.IsNil)
+func (s *ChunksPartialReadSuite) SetupSuite() {
+	s.Require().Nil(s.tempdirhelper.SetUp())
 }
 
-func (s *ChunksPartialReadSuite) TestReadPartialOk(c *check.C) {
+func (s *ChunksPartialReadSuite) TearDownSuite() {
+	s.Require().Nil(s.tempdirhelper.TearDown())
+}
+
+func (s *ChunksPartialReadSuite) TestReadPartialOk() {
 	ctx := context.Background()
-	slog.Info("Starting test", "name", c.TestName())
-	defer leaktest.Check(c)
+	slog.Info("Starting test", "name", s.T().Name())
+	defer leaktest.Check(s.T())()
 
 	sz := uint64(len(servertest.TestDESC))
 	b := bytes.NewBufferString(servertest.TestDESC)
@@ -262,7 +265,7 @@ func (s *ChunksPartialReadSuite) TestReadPartialOk(c *check.C) {
 
 	// Prep directory for file storage
 	dir, err := os.MkdirTemp(s.tempdirhelper.Dir(), "")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	fileServer := file.NewStorageServer(file.StorageServerArgs{
 		Dir:          dir,
@@ -290,12 +293,13 @@ func (s *ChunksPartialReadSuite) TestReadPartialOk(c *check.C) {
 		defer pW.Close()
 		var index int
 		for {
-			_, err = io.CopyN(pW, b, int64(cw.ChunkSize))
+			_, err := io.CopyN(pW, b, int64(cw.ChunkSize))
 			if err == io.EOF {
-				err = nil
 				return
 			}
-			c.Assert(err, check.IsNil)
+			if !s.NoError(err) {
+				return
+			}
 			index++
 
 			// After 100 chunks have been written, notify to start reading
@@ -318,11 +322,17 @@ func (s *ChunksPartialReadSuite) TestReadPartialOk(c *check.C) {
 		return
 	}
 
-	// Start writing using the slow resolver
+	// Start writing using the slow resolver. The test waits for WriteChunked
+	// before it ends, so that the goroutine does not outlive the test.
+	writeDone := make(chan struct{})
 	go func() {
-		err = cw.WriteChunked(ctx, "0a", "test-chunk", sz, resolve)
-		c.Assert(err, check.IsNil)
+		defer close(writeDone)
+		err := cw.WriteChunked(ctx, "0a", "test-chunk", sz, resolve)
+		s.NoError(err)
 		slog.Info("Done with WriteChunked")
+	}()
+	defer func() {
+		<-writeDone
 	}()
 
 	// Wait for 100 chunks to be written
@@ -331,28 +341,28 @@ func (s *ChunksPartialReadSuite) TestReadPartialOk(c *check.C) {
 
 	// Read chunks and assemble them...
 	r, _, size, mod, err := cw.ReadChunked(ctx, "0a", "test-chunk")
-	c.Assert(err, check.IsNil)
-	c.Assert(size, check.Equals, int64(1953))
-	c.Assert(mod.IsZero(), check.Equals, false)
+	s.Require().NoError(err)
+	s.Require().Equal(int64(1953), size)
+	s.Require().False(mod.IsZero())
 	defer r.Close()
 
 	// ...while copying to buffer
 	bOut := &bytes.Buffer{}
 	n, err := io.Copy(bOut, r)
-	c.Assert(err, check.IsNil)
-	c.Assert(n, check.Equals, int64(1953))
+	s.Require().NoError(err)
+	s.Require().Equal(int64(1953), n)
 
 	// Check SHA of assembled chunks
 	sha := sha256.New()
 	_, err = sha.Write(bOut.Bytes())
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	assembledChecksum := hex.EncodeToString(sha.Sum(nil))
-	c.Assert(assembledChecksum, check.Equals, "b62eee53e57da53802a706f1ede904e0051675c981f9df5974b913bd76b1e8f8")
+	s.Require().Equal("b62eee53e57da53802a706f1ede904e0051675c981f9df5974b913bd76b1e8f8", assembledChecksum)
 }
 
-func (s *ChunksPartialReadSuite) TestReadPartialTimeout(c *check.C) {
+func (s *ChunksPartialReadSuite) TestReadPartialTimeout() {
 	ctx := context.Background()
-	defer leaktest.Check(c)
+	defer leaktest.Check(s.T())()
 
 	sz := uint64(len(servertest.TestDESC))
 	b := bytes.NewBufferString(servertest.TestDESC)
@@ -360,7 +370,7 @@ func (s *ChunksPartialReadSuite) TestReadPartialTimeout(c *check.C) {
 
 	// Prep directory for file storage
 	dir, err := os.MkdirTemp(s.tempdirhelper.Dir(), "")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	wn := &servertest.DummyWaiterNotifier{
 		Ch: make(chan bool, 1),
@@ -385,6 +395,15 @@ func (s *ChunksPartialReadSuite) TestReadPartialTimeout(c *check.C) {
 		Notifier:    wn,
 	}
 
+	// The writer hangs until the test ends. Then the writer and WriteChunked
+	// finish, and the test waits for WriteChunked, so that nothing leaks.
+	release := make(chan struct{})
+	writeDone := make(chan struct{})
+	defer func() {
+		close(release)
+		<-writeDone
+	}()
+
 	// Slowly write to pipe
 	pR, pW := io.Pipe()
 	readStart := make(chan struct{})
@@ -396,7 +415,9 @@ func (s *ChunksPartialReadSuite) TestReadPartialTimeout(c *check.C) {
 			if err == io.EOF {
 				return
 			}
-			c.Assert(err, check.IsNil)
+			if !s.NoError(err) {
+				return
+			}
 			index++
 
 			// After 100 chunks have been written, notify to start reading
@@ -404,10 +425,13 @@ func (s *ChunksPartialReadSuite) TestReadPartialTimeout(c *check.C) {
 				close(readStart)
 			}
 
-			// On chunk 105, hang
+			// On chunk 105, hang until the test ends to simulate a timeout
 			if index == 105 {
-				slog.Info("Hanging for 1 minute to simulate timeout")
-				time.Sleep(time.Minute)
+				slog.Info("Hanging until the test ends to simulate timeout")
+				select {
+				case <-release:
+				case <-time.After(time.Minute):
+				}
 			}
 		}
 	}()
@@ -422,8 +446,9 @@ func (s *ChunksPartialReadSuite) TestReadPartialTimeout(c *check.C) {
 
 	// Start writing using the slow resolver
 	go func() {
-		err = cw.WriteChunked(ctx, "0a", "test-chunk", sz, resolve)
-		c.Assert(err, check.IsNil)
+		defer close(writeDone)
+		err := cw.WriteChunked(ctx, "0a", "test-chunk", sz, resolve)
+		s.NoError(err)
 		slog.Info("Done with WriteChunked")
 	}()
 
@@ -433,13 +458,13 @@ func (s *ChunksPartialReadSuite) TestReadPartialTimeout(c *check.C) {
 
 	// Read chunks and assemble them...
 	r, _, size, mod, err := cw.ReadChunked(ctx, "0a", "test-chunk")
-	c.Assert(err, check.IsNil)
-	c.Assert(size, check.Equals, int64(1953))
-	c.Assert(mod.IsZero(), check.Equals, false)
+	s.Require().NoError(err)
+	s.Require().Equal(int64(1953), size)
+	s.Require().False(mod.IsZero())
 	defer r.Close()
 
 	// ...while copying to buffer, the operation will fail
 	bOut := &bytes.Buffer{}
 	_, err = io.Copy(bOut, r)
-	c.Assert(err, check.DeepEquals, rsstorage.ErrNoChunk)
+	s.Require().Equal(rsstorage.ErrNoChunk, err)
 }

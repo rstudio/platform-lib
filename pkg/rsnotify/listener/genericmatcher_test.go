@@ -4,25 +4,30 @@ package listener
 
 import (
 	"fmt"
+	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-type GenericMatcherSuite struct{}
+type GenericMatcherSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&GenericMatcherSuite{})
+func TestGenericMatcherSuite(t *testing.T) {
+	suite.Run(t, &GenericMatcherSuite{})
+}
 
-func (s *GenericMatcherSuite) TestNewMatcher(c *check.C) {
+func (s *GenericMatcherSuite) TestNewMatcher() {
 	types := make(map[uint8]interface{})
 	m := NewMatcher("test")
 
-	c.Assert(m, check.DeepEquals, &GenericMatcher{
+	s.Require().Equal(&GenericMatcher{
 		field: "test",
 		types: types,
-	})
+	}, m)
 }
 
-func (s *GenericMatcherSuite) TestRegister(c *check.C) {
+func (s *GenericMatcherSuite) TestRegister() {
 	const testNotificationType = 1
 	type TestNotification struct{}
 	m := &GenericMatcher{
@@ -30,11 +35,11 @@ func (s *GenericMatcherSuite) TestRegister(c *check.C) {
 		types: make(map[uint8]interface{}),
 	}
 	m.Register(testNotificationType, TestNotification{})
-	c.Assert(m.types[testNotificationType], check.NotNil)
-	c.Assert(len(m.types), check.Equals, 1)
+	s.Require().NotNil(m.types[testNotificationType])
+	s.Require().Len(m.types, 1)
 }
 
-func (s *GenericMatcherSuite) TestField(c *check.C) {
+func (s *GenericMatcherSuite) TestField() {
 	const testNotificationType = 1
 	const testField = "test"
 	type TestNotification struct{}
@@ -43,10 +48,10 @@ func (s *GenericMatcherSuite) TestField(c *check.C) {
 		types: make(map[uint8]interface{}),
 	}
 	f := m.Field()
-	c.Assert(f, check.Equals, testField)
+	s.Require().Equal(testField, f)
 }
 
-func (s *GenericMatcherSuite) TestType(c *check.C) {
+func (s *GenericMatcherSuite) TestType() {
 	const testNotificationType = 1
 	type TestNotification struct{}
 	m := &GenericMatcher{
@@ -54,14 +59,14 @@ func (s *GenericMatcherSuite) TestType(c *check.C) {
 		types: make(map[uint8]interface{}),
 	}
 	m.Register(testNotificationType, TestNotification{})
-	c.Assert(m.types[testNotificationType], check.NotNil)
+	s.Require().NotNil(m.types[testNotificationType])
 
 	t, err := m.Type(testNotificationType)
-	c.Assert(err, check.IsNil)
-	c.Assert(t, check.NotNil)
+	s.Require().NoError(err)
+	s.Require().NotNil(t)
 }
 
-func (s *GenericMatcherSuite) TestUnknownType(c *check.C) {
+func (s *GenericMatcherSuite) TestUnknownType() {
 	const missingNotificationType = 0
 	const testNotificationType = 1
 	expectedErr := fmt.Errorf("no matcher type found for %d: %w", missingNotificationType, MissingTypeError)
@@ -71,10 +76,10 @@ func (s *GenericMatcherSuite) TestUnknownType(c *check.C) {
 		types: make(map[uint8]interface{}),
 	}
 	m.Register(testNotificationType, TestNotification{})
-	c.Assert(m.types[testNotificationType], check.NotNil)
+	s.Require().NotNil(m.types[testNotificationType])
 
 	t, err := m.Type(missingNotificationType)
-	c.Assert(err, check.NotNil)
-	c.Assert(err, check.DeepEquals, expectedErr)
-	c.Assert(t, check.IsNil)
+	s.Require().Error(err)
+	s.Require().Equal(expectedErr, err)
+	s.Require().Nil(t)
 }

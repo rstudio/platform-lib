@@ -6,16 +6,18 @@ import (
 	"strings"
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-type ListenerUtilsSuite struct{}
+type ListenerUtilsSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&ListenerUtilsSuite{})
+func TestListenerUtilsSuite(t *testing.T) {
+	suite.Run(t, &ListenerUtilsSuite{})
+}
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
-func (s *ListenerUtilsSuite) TestSafeChannelName(c *check.C) {
+func (s *ListenerUtilsSuite) TestSafeChannelName() {
 	cases := []struct {
 		name     string
 		expected string
@@ -44,6 +46,6 @@ func (s *ListenerUtilsSuite) TestSafeChannelName(c *check.C) {
 		},
 	}
 	for _, i := range cases {
-		c.Check(SafeChannelName(i.name), check.Equals, i.expected)
+		s.Equal(i.expected, SafeChannelName(i.name))
 	}
 }

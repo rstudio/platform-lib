@@ -3,48 +3,51 @@ package internal
 // Copyright (C) 2022 by RStudio, PBC
 
 import (
+	"fmt"
 	"regexp"
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
-type UtilSuite struct{}
-
-var _ = check.Suite(&UtilSuite{})
-
-func (s *UtilSuite) TestInt64Min(c *check.C) {
-	c.Check(MinInt64(-1, 42), check.Equals, int64(-1))
-	c.Check(MinInt64(42, 1), check.Equals, int64(1))
+type UtilSuite struct {
+	suite.Suite
 }
 
-func (s *UtilSuite) TestInt64Max(c *check.C) {
-	c.Check(MaxInt64(-1, 42), check.Equals, int64(42))
-	c.Check(MaxInt64(42, 1), check.Equals, int64(42))
+func TestUtilSuite(t *testing.T) {
+	suite.Run(t, &UtilSuite{})
 }
 
-func (s *UtilSuite) TestRandomString(c *check.C) {
+func (s *UtilSuite) TestInt64Min() {
+	s.Equal(int64(-1), MinInt64(-1, 42))
+	s.Equal(int64(1), MinInt64(42, 1))
+}
+
+func (s *UtilSuite) TestInt64Max() {
+	s.Equal(int64(42), MaxInt64(-1, 42))
+	s.Equal(int64(42), MaxInt64(42, 1))
+}
+
+func (s *UtilSuite) TestRandomString() {
 	// TODO: Is it a problem that we use a-zA-Z when building random
 	// strings? Some contexts treat characters in a case-insensitive way.
 	validRE, err := regexp.Compile("^[a-zA-Z][a-zA-Z0-9]*$")
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	for _, n := range []int{1, 10, 100} {
 		for i := 0; i < 1000; i++ {
-			s := RandomString(n)
-			comment := check.Commentf("Checking if %s looks like a well-formed random string", s)
-			c.Check(len(s), check.Equals, n, comment)
-			c.Check(validRE.MatchString(s), check.Equals, true, comment)
+			str := RandomString(n)
+			comment := fmt.Sprintf("Checking if %s looks like a well-formed random string", str)
+			s.Len(str, n, comment)
+			s.True(validRE.MatchString(str), comment)
 		}
 	}
 }
 
-func (s *UtilSuite) TestNotEmptyJoin(c *check.C) {
+func (s *UtilSuite) TestNotEmptyJoin() {
 	caseA := []string{"one", "two", "three"}
 	caseB := []string{"", "one", "", "two", "", "three", ""}
 	outputA := NotEmptyJoin(caseA, "/")
-	c.Assert(outputA, check.Equals, "one/two/three")
+	s.Require().Equal("one/two/three", outputA)
 	outputB := NotEmptyJoin(caseB, "/")
-	c.Assert(outputB, check.Equals, outputA)
+	s.Require().Equal(outputA, outputB)
 }

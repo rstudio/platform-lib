@@ -5,26 +5,29 @@ package agenttypes
 import (
 	"testing"
 
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
-	"gopkg.in/check.v1"
 )
 
-type AgentTypesSuite struct{}
+type AgentTypesSuite struct {
+	suite.Suite
+}
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+func TestAgentTypesSuite(t *testing.T) {
+	suite.Run(t, &AgentTypesSuite{})
+}
 
-var _ = check.Suite(&AgentTypesSuite{})
-
-func (s *AgentTypesSuite) TestWorkCompleteNotification(c *check.C) {
+func (s *AgentTypesSuite) TestWorkCompleteNotification() {
 	cn := NewWorkCompleteNotification("some_address", 10)
 	// Guid should be set
-	c.Assert(cn.Guid(), check.Not(check.Equals), "")
+	s.Require().NotEqual("", cn.Guid())
 	cn.NotifyGuid = ""
-	c.Assert(cn, check.DeepEquals, &WorkCompleteNotification{
+	s.Require().Equal(&WorkCompleteNotification{
 		GenericNotification: listener.GenericNotification{
 			NotifyType: uint8(10),
 		},
 
 		Address: "some_address",
-	})
+	}, cn)
 }

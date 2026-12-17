@@ -7,28 +7,33 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/fortytw2/leaktest"
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
 	agenttypes "github.com/rstudio/platform-lib/v4/pkg/rsqueue/agent/types"
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/metrics"
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/permit"
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/queue"
-	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/utils"
-	"gopkg.in/check.v1"
 )
 
 type AgentSuite struct {
+	suite.Suite
+
 	cEnforcer    *ConcurrencyEnforcer
 	defaults     map[int64]int64
 	priorities   map[int64]int64
 	priorityList []int64
 }
 
-var _ = check.Suite(&AgentSuite{})
+func TestAgentSuite(t *testing.T) {
+	suite.Run(t, &AgentSuite{})
+}
 
-func (s *AgentSuite) SetUpSuite(c *check.C) {
+func (s *AgentSuite) SetupSuite() {
 	s.priorityList = []int64{1, 3}
 	s.priorities = map[int64]int64{
 		1: 99,
@@ -40,7 +45,7 @@ func (s *AgentSuite) SetUpSuite(c *check.C) {
 
 	var err error
 	s.cEnforcer, err = Concurrencies(s.defaults, s.priorities, s.priorityList)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
 type fakeWrapper struct{}
@@ -133,6 +138,8 @@ func (f *FakeQueue) PollAddress(ctx context.Context, address string) (errs <-cha
 }
 func (f *FakeQueue) RecordFailure(ctx context.Context, address string, failure error) error {
 	if f.record == nil {
+		f.mutex.Lock()
+		defer f.mutex.Unlock()
 		f.errs = append(f.errs, failure)
 	}
 	return f.record
@@ -149,8 +156,31 @@ func (f *FakeQueue) Extend(ctx context.Context, p permit.Permit) error {
 	return f.extend
 }
 func (f *FakeQueue) Delete(ctx context.Context, permit permit.Permit) error {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
 	f.deleted += 1
 	return nil
+}
+
+// The agent calls the queue from several goroutines. Tests read the recorded
+// values with these methods, which hold the mutex.
+
+func (f *FakeQueue) recordedErrs() []error {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	return append([]error(nil), f.errs...)
+}
+
+func (f *FakeQueue) deletedCount() int {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	return f.deleted
+}
+
+func (f *FakeQueue) extendedCount() int {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	return len(f.extended)
 }
 func (*FakeQueue) Name() string {
 	return ""
@@ -168,7 +198,7 @@ func agentCfg(runner queue.WorkRunner, queue queue.Queue, cEnforcer *Concurrency
 	}
 }
 
-func (s *AgentSuite) TestNewAgent(c *check.C) {
+func (s *AgentSuite) TestNewAgent() {
 	supportedTypes := &queue.DefaultQueueSupportedTypes{}
 	msgs := make(chan listener.Notification)
 	a := NewAgent(agentCfg(&FakeRunner{}, &FakeQueue{}, s.cEnforcer, supportedTypes, msgs, 10, &fakeWrapper{}))
@@ -177,7 +207,7 @@ func (s *AgentSuite) TestNewAgent(c *check.C) {
 	_ = testAgent
 }
 
-func (s *AgentSuite) TestWaitImmediate(c *check.C) {
+func (s *AgentSuite) TestWaitImmediate() {
 	supportedTypes := &queue.DefaultQueueSupportedTypes{}
 	msgs := make(chan listener.Notification)
 	a := NewAgent(agentCfg(&FakeRunner{}, &FakeQueue{}, s.cEnforcer, supportedTypes, msgs, 10, &fakeWrapper{}))
@@ -185,10 +215,10 @@ func (s *AgentSuite) TestWaitImmediate(c *check.C) {
 	result := a.Wait(context.Background(), 50, done)
 	// If there are already 50 jobs running, we can only take a new job
 	// if it's priority is 9 or greater
-	c.Check(result, check.Equals, uint64(1))
+	s.Equal(uint64(1), result)
 }
 
-func (s *AgentSuite) TestWaitBlocked(c *check.C) {
+func (s *AgentSuite) TestWaitBlocked() {
 	supportedTypes := &queue.DefaultQueueSupportedTypes{}
 	msgs := make(chan listener.Notification)
 	a := NewAgent(agentCfg(&FakeRunner{}, &FakeQueue{}, s.cEnforcer, supportedTypes, msgs, 10, &fakeWrapper{}))
@@ -198,7 +228,7 @@ func (s *AgentSuite) TestWaitBlocked(c *check.C) {
 
 	go func() {
 		result := a.Wait(context.Background(), 99, jobDone)
-		c.Check(result, check.Equals, uint64(1))
+		s.Equal(uint64(1), result)
 		completed = true
 		done <- true
 	}()
@@ -208,15 +238,15 @@ func (s *AgentSuite) TestWaitBlocked(c *check.C) {
 	msgs <- agenttypes.NewWorkCompleteNotification("somewhere2", 10)
 	msgs <- agenttypes.NewWorkCompleteNotification("somewhere3", 10)
 
-	c.Check(completed, check.Equals, false)
+	s.False(completed)
 	jobDone <- 98
 
 	// Wait
 	<-done
-	c.Check(completed, check.Equals, true)
+	s.True(completed)
 }
 
-func (s *AgentSuite) TestRunJobOk(c *check.C) {
+func (s *AgentSuite) TestRunJobOk() {
 	q := &FakeQueue{
 		extended: make(map[permit.Permit]int),
 		errs:     make([]error, 0),
@@ -233,7 +263,7 @@ func (s *AgentSuite) TestRunJobOk(c *check.C) {
 
 	// Assume we start with three jobs
 	a.runningJobs = 3
-	c.Check(a.runningJobs, check.Equals, int64(3))
+	s.Equal(int64(3), a.runningJobs)
 
 	// Run three jobs in separate goroutines.
 	// The jobs run for 10, 20, and 30 milliseconds, respectively,
@@ -242,11 +272,11 @@ func (s *AgentSuite) TestRunJobOk(c *check.C) {
 	maxPriorityChan := make(chan uint64)
 
 	b1, err := json.Marshal(&FakeWork{Tag: "one"})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	b2, err := json.Marshal(&FakeWork{Tag: "two"})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	b3, err := json.Marshal(&FakeWork{Tag: "three"})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	// Only two of the jobs have addresses, so we should receive two notifications
 	wg := &sync.WaitGroup{}
@@ -270,8 +300,8 @@ func (s *AgentSuite) TestRunJobOk(c *check.C) {
 	go a.runJob(ctx3, &queue.QueueWork{WorkType: 0, Work: b3, Address: "ghi", Permit: permit.Permit(8901)}, jobDone, maxPriorityChan, n)
 
 	// Three running jobs
-	c.Check(a.runningJobs, check.Equals, int64(3))
-	c.Check(a.runningWork, check.HasLen, 3)
+	s.Equal(int64(3), a.runningJobs)
+	s.Len(a.runningWork, 3)
 
 	// Since we had capacity for more running jobs, we should
 	// end up sending two values across the maxPriorityChan
@@ -289,33 +319,34 @@ func (s *AgentSuite) TestRunJobOk(c *check.C) {
 	// job completed
 	go func() { time.Sleep(time.Millisecond * 3); finish["one"] <- true }()
 	ct := <-jobDone
-	c.Check(ct, check.Equals, int64(2))
+	s.Equal(int64(2), ct)
 	go func() { time.Sleep(time.Millisecond * 3); finish["two"] <- true }()
 	ct = <-jobDone
-	c.Check(ct, check.Equals, int64(1))
+	s.Equal(int64(1), ct)
 	go func() { time.Sleep(time.Millisecond * 3); finish["three"] <- true }()
 	ct = <-jobDone
-	c.Check(ct, check.Equals, int64(0))
+	s.Equal(int64(0), ct)
 
-	c.Check(a.runningJobs, check.Equals, int64(0))
-	c.Check(a.runningWork, check.HasLen, 0)
+	s.Equal(int64(0), a.runningJobs)
+	s.Len(a.runningWork, 0)
 
 	// Ensure we received the max priority notifications
 	<-maxPriorityDone
-	c.Check(receivedPriority[0], check.Equals, uint64(1))
-	c.Check(receivedPriority[1], check.Equals, MAX_CONCURRENCY)
-	c.Check(receivedPriority[2], check.Equals, MAX_CONCURRENCY)
+	s.Equal(uint64(1), receivedPriority[0])
+	s.Equal(MAX_CONCURRENCY, receivedPriority[1])
+	s.Equal(MAX_CONCURRENCY, receivedPriority[2])
 
 	// Jobs b2 and b3 should have been marked as successful since they were addressed
-	c.Check(q.errs, check.HasLen, 2)
-	c.Check(q.errs[0], check.IsNil)
-	c.Check(q.errs[1], check.IsNil)
+	errs := q.recordedErrs()
+	s.Require().Len(errs, 2)
+	s.Nil(errs[0])
+	s.Nil(errs[1])
 
 	// Jobs should have been deleted
-	c.Check(q.deleted, check.Equals, 3)
+	s.Equal(3, q.deletedCount())
 
 	// Queue permits should have been extended
-	c.Check(len(q.extended) > 0, check.Equals, true)
+	s.Positive(q.extendedCount())
 
 	// Two jobs should notify that they are complete, since two have addresses
 	wg.Wait()
@@ -324,7 +355,7 @@ func (s *AgentSuite) TestRunJobOk(c *check.C) {
 	a.running.Wait()
 }
 
-func (s *AgentSuite) TestRunJobFails(c *check.C) {
+func (s *AgentSuite) TestRunJobFails() {
 	q := &FakeQueue{
 		extended: make(map[permit.Permit]int),
 		errs:     make([]error, 0),
@@ -351,7 +382,7 @@ func (s *AgentSuite) TestRunJobFails(c *check.C) {
 	w1 := FakeWork{Tag: "one"}
 
 	b1, err := json.Marshal(&w1)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	n := func(n listener.Notification) {}
 
@@ -365,29 +396,30 @@ func (s *AgentSuite) TestRunJobFails(c *check.C) {
 	go a.runJob(context.Background(), &queue.QueueWork{WorkType: 0, Work: b1, Address: "abc", Permit: permit.Permit(1234)}, jobDone, maxPriorityChan, n)
 
 	// One running jobs
-	c.Check(a.runningJobs, check.Equals, int64(1))
+	s.Equal(int64(1), a.runningJobs)
 
 	// The jobDone channel should have been sent the job counts when each
 	// job completed
 	go func() { time.Sleep(time.Millisecond * 3); finish["one"] <- true }()
 	ct := <-jobDone
-	c.Check(ct, check.Equals, int64(0))
+	s.Equal(int64(0), ct)
 
 	// Wait on the max priority channel to be notified
 	<-maxPriorityDone
 
 	// Jobs should have been marked as failed since it was addressed
-	c.Check(q.errs, check.HasLen, 1)
-	c.Check(q.errs[0], check.ErrorMatches, "work failed")
+	errs := q.recordedErrs()
+	s.Require().Len(errs, 1)
+	s.EqualError(errs[0], "work failed")
 
 	// Jobs should have been deleted
-	c.Check(q.deleted, check.Equals, 1)
+	s.Equal(1, q.deletedCount())
 
 	// The running jobs waitgroup should be done
 	a.running.Wait()
 }
 
-func (s *AgentSuite) TestRunJobExtendError(c *check.C) {
+func (s *AgentSuite) TestRunJobExtendError() {
 	q := &FakeQueue{
 		extended: make(map[permit.Permit]int),
 		extend:   errors.New("extend error"),
@@ -407,7 +439,7 @@ func (s *AgentSuite) TestRunJobExtendError(c *check.C) {
 	w1 := FakeWork{Tag: "one"}
 
 	b1, err := json.Marshal(&w1)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 
 	n := func(n listener.Notification) {}
 
@@ -424,24 +456,24 @@ func (s *AgentSuite) TestRunJobExtendError(c *check.C) {
 	// job completed
 	go func() { time.Sleep(time.Millisecond * 3); finish["one"] <- true }()
 	ct := <-jobDone
-	c.Check(ct, check.Equals, int64(0))
+	s.Equal(int64(0), ct)
 
 	// Wait on the max priority channel to be notified
 	<-maxPriorityDone
 
 	// Jobs should have been deleted
-	c.Check(q.deleted, check.Equals, 1)
+	s.Equal(1, q.deletedCount())
 
 	// Extension failed, but there should be no other errors since we do a
 	// best-effort to extend queue permits.
-	c.Check(q.extended, check.HasLen, 0)
+	s.Zero(q.extendedCount())
 
 	// The running jobs waitgroup should be done
 	a.running.Wait()
 }
 
-func (s *AgentSuite) TestAgentStop(c *check.C) {
-	defer leaktest.Check(c)
+func (s *AgentSuite) TestAgentStop() {
+	defer leaktest.Check(s.T())()
 
 	q := &FakeQueue{}
 	supportedTypes := &queue.DefaultQueueSupportedTypes{}
@@ -479,11 +511,11 @@ func (s *AgentSuite) TestAgentStop(c *check.C) {
 	// Wait for stop
 	<-stopped
 
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 }
 
-func (s *AgentSuite) TestAgentStopTimeoutRecurse(c *check.C) {
-	defer leaktest.Check(c)
+func (s *AgentSuite) TestAgentStopTimeoutRecurse() {
+	defer leaktest.Check(s.T())()
 
 	q := &FakeQueue{}
 	supportedTypes := &queue.DefaultQueueSupportedTypes{}
@@ -492,6 +524,16 @@ func (s *AgentSuite) TestAgentStopTimeoutRecurse(c *check.C) {
 	msgs := make(chan listener.Notification)
 	a := NewAgent(agentCfg(&FakeRunner{}, q, s.cEnforcer, supportedTypes, msgs, 10, &fakeWrapper{}))
 	a.recursing.Add(1)
+
+	// When the test ends, let the stop goroutine finish, so that it does not
+	// leak. Stop returns after the timeout, but its goroutine continues.
+	defer func() {
+		go func() {
+			<-a.stop
+			close(a.stop)
+		}()
+		a.recursing.Done()
+	}()
 
 	stopped := make(chan struct{})
 	var err error
@@ -505,12 +547,12 @@ func (s *AgentSuite) TestAgentStopTimeoutRecurse(c *check.C) {
 
 	// Should have time out, and since we were waiting on recursion, the supported
 	// types list should still be populated.
-	c.Assert(err, check.DeepEquals, ErrAgentStopTimeout)
-	c.Assert(supportedTypes.Enabled(), utils.SliceEquivalent, []uint64{2, 3})
+	s.Require().Equal(ErrAgentStopTimeout, err)
+	s.Require().ElementsMatch([]uint64{2, 3}, supportedTypes.Enabled())
 }
 
-func (s *AgentSuite) TestAgentStopTimeoutRun(c *check.C) {
-	defer leaktest.Check(c)
+func (s *AgentSuite) TestAgentStopTimeoutRun() {
+	defer leaktest.Check(s.T())()
 
 	q := &FakeQueue{}
 	disabled := make(chan struct{})
@@ -523,6 +565,16 @@ func (s *AgentSuite) TestAgentStopTimeoutRun(c *check.C) {
 	msgs := make(chan listener.Notification)
 	a := NewAgent(agentCfg(&FakeRunner{}, q, s.cEnforcer, supportedTypes, msgs, 10, &fakeWrapper{}))
 	a.running.Add(1)
+
+	// When the test ends, let the stop goroutine finish, so that it does not
+	// leak. Stop returns after the timeout, but its goroutine continues.
+	defer func() {
+		go func() {
+			<-a.stop
+			close(a.stop)
+		}()
+		a.running.Done()
+	}()
 
 	stopped := make(chan struct{})
 	var err error
@@ -538,11 +590,11 @@ func (s *AgentSuite) TestAgentStopTimeoutRun(c *check.C) {
 
 	// Should have time out, but since we were not waiting on recursion, the supported
 	// types list should be empty
-	c.Assert(err, check.DeepEquals, ErrAgentStopTimeout)
-	c.Assert(supportedTypes.Enabled(), check.DeepEquals, []uint64{})
+	s.Require().Equal(ErrAgentStopTimeout, err)
+	s.Require().Equal([]uint64{}, supportedTypes.Enabled())
 }
 
-func (s *AgentSuite) TestCheckForJobsWithRecursion(c *check.C) {
+func (s *AgentSuite) TestCheckForJobsWithRecursion() {
 	a := &DefaultAgent{
 		runningWork: make(map[permit.Permit]context.Context),
 	}
@@ -570,10 +622,10 @@ func (s *AgentSuite) TestCheckForJobsWithRecursion(c *check.C) {
 	a.mutex.Unlock()
 
 	<-done
-	c.Check(result, check.Equals, true)
+	s.True(result)
 }
 
-func (s *AgentSuite) TestCheckForJobsWithRecursionTimeout(c *check.C) {
+func (s *AgentSuite) TestCheckForJobsWithRecursionTimeout() {
 	a := &DefaultAgent{
 		runningWork: make(map[permit.Permit]context.Context),
 	}
@@ -590,17 +642,19 @@ func (s *AgentSuite) TestCheckForJobsWithRecursionTimeout(c *check.C) {
 	}()
 
 	<-done
-	c.Check(result, check.Equals, false)
+	s.False(result)
 }
 
-func (s *AgentSuite) TestRecurseFn(c *check.C) {
-	defer leaktest.Check(c)
+func (s *AgentSuite) TestRecurseFn() {
+	defer leaktest.Check(s.T())()
 	ctx := context.Background()
 
 	a := &DefaultAgent{
 		runningJobs: 2,
 	}
-	jobDone := make(chan int64)
+	// recurse sends on jobDone without blocking. The buffer keeps the value
+	// if the test is not yet waiting to receive it.
+	jobDone := make(chan int64, 1)
 	recurse := a.getRecurseFn(ctx, jobDone)
 	workDone := make(chan bool)
 	work := func() {
@@ -608,22 +662,28 @@ func (s *AgentSuite) TestRecurseFn(c *check.C) {
 		<-workDone
 	}
 
-	// Start the work
-	go recurse(work)
+	// Start the work. recursed is closed when recurse returns.
+	recursed := make(chan struct{})
+	go func() {
+		defer close(recursed)
+		recurse(work)
+	}()
 
 	// Job done channel should be notified
 	j := <-jobDone
-	c.Assert(j, check.Equals, int64(1))
+	s.Require().Equal(int64(1), j)
 
 	// Running job count should be reduced
-	c.Assert(a.runningJobs, check.Equals, int64(1))
+	s.Require().Equal(int64(1), a.runningJobs)
 
-	// End work
+	// End work, and wait for recurse to return. recurse increments the job
+	// count in a deferred function, after the work ends.
 	workDone <- true
 	<-workDone
+	<-recursed
 
 	// Job count should be incremented to original count again
-	c.Assert(a.runningJobs, check.Equals, int64(2))
+	s.Require().Equal(int64(2), a.runningJobs)
 
 	// Start the work again
 	jobDone = make(chan int64)
@@ -633,15 +693,21 @@ func (s *AgentSuite) TestRecurseFn(c *check.C) {
 		defer close(workDone)
 		<-workDone
 	}
-	go recurse(work)
+	recursed = make(chan struct{})
+	go func() {
+		defer close(recursed)
+		recurse(work)
+	}()
 
 	// Don't receive on the jobDone channel. The work should still
 	// succeed since we don't block.
 
-	// End work
+	// End work, and wait for recurse to return. recurse increments the job
+	// count in a deferred function, after the work ends.
 	workDone <- true
 	<-workDone
+	<-recursed
 
 	// Job count should be incremented to original count again
-	c.Assert(a.runningJobs, check.Equals, int64(2))
+	s.Require().Equal(int64(2), a.runningJobs)
 }

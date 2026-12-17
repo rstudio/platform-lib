@@ -8,16 +8,18 @@ import (
 	"time"
 
 	"github.com/fortytw2/leaktest"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsnotify/listener"
 )
 
-type BroadcasterSuite struct{}
+type BroadcasterSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&BroadcasterSuite{})
-
-func TestPackage(t *testing.T) { check.TestingT(t) }
+func TestBroadcasterSuite(t *testing.T) {
+	suite.Run(t, &BroadcasterSuite{})
+}
 
 type FakeListener struct {
 	items chan listener.Notification
@@ -39,7 +41,7 @@ func (f *FakeListener) IP() string {
 	return f.ip
 }
 
-func (s *BroadcasterSuite) TestNewNotificationBroadcaster(c *check.C) {
+func (s *BroadcasterSuite) TestNewNotificationBroadcaster() {
 	items := make(chan listener.Notification)
 	errs := make(chan error)
 	l := &FakeListener{
@@ -48,17 +50,17 @@ func (s *BroadcasterSuite) TestNewNotificationBroadcaster(c *check.C) {
 	}
 	stop := make(chan bool)
 	b, err := NewNotificationBroadcaster(l, stop)
-	c.Check(err, check.IsNil)
-	c.Check(b.listener, check.DeepEquals, l)
-	c.Check(b.subscribe, check.NotNil)
-	c.Check(b.unsubscribe, check.NotNil)
-	c.Check(b.msgs, check.DeepEquals, items)
-	c.Check(b.errs, check.DeepEquals, errs)
-	c.Check(b.stopSignal, check.DeepEquals, stop)
+	s.NoError(err)
+	s.Equal(l, b.listener)
+	s.NotNil(b.subscribe)
+	s.NotNil(b.unsubscribe)
+	s.Equal(items, b.msgs)
+	s.Equal(errs, b.errs)
+	s.Equal(stop, b.stopSignal)
 }
 
-func (s *BroadcasterSuite) TestBroadcast(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *BroadcasterSuite) TestBroadcast() {
+	defer leaktest.Check(s.T())()
 
 	items := make(chan listener.Notification)
 	errs := make(chan error)
@@ -68,7 +70,7 @@ func (s *BroadcasterSuite) TestBroadcast(c *check.C) {
 	}
 	stop := make(chan bool)
 	b, err := NewNotificationBroadcaster(l, stop)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	l1 := b.Subscribe(1)
 	l2 := b.Subscribe(1)
@@ -105,9 +107,9 @@ func (s *BroadcasterSuite) TestBroadcast(c *check.C) {
 	wg.Wait()
 
 	// The singular notification should have been received on all channels
-	c.Assert(n1, check.DeepEquals, tn)
-	c.Assert(n2, check.DeepEquals, tn)
-	c.Assert(n3, check.DeepEquals, tn)
+	s.Require().Equal(tn, n1)
+	s.Require().Equal(tn, n2)
+	s.Require().Equal(tn, n3)
 
 	// Unsubscribe
 	b.Unsubscribe(l1)
@@ -118,8 +120,8 @@ func (s *BroadcasterSuite) TestBroadcast(c *check.C) {
 	l.Stop()
 }
 
-func (s *BroadcasterSuite) TestBroadcastOne(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *BroadcasterSuite) TestBroadcastOne() {
+	defer leaktest.Check(s.T())()
 
 	items := make(chan listener.Notification)
 	errs := make(chan error)
@@ -129,7 +131,7 @@ func (s *BroadcasterSuite) TestBroadcastOne(c *check.C) {
 	}
 	stop := make(chan bool)
 	b, err := NewNotificationBroadcaster(l, stop)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	l1 := b.SubscribeOne(1, func(n listener.Notification) bool {
 		val := n.(*listener.TestNotification).Val == "test2"
@@ -167,15 +169,15 @@ func (s *BroadcasterSuite) TestBroadcastOne(c *check.C) {
 	wg.Wait()
 
 	// The singular notification should have been received on all channels
-	c.Assert(n1, check.DeepEquals, tn2)
+	s.Require().Equal(tn2, n1)
 
 	// Close listener
 	l.Stop()
 }
 
 // Validate that a broadcaster is stopped (closing its output channels) when its input channel closes.
-func (s *BroadcasterSuite) TestBroadcasterStop(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *BroadcasterSuite) TestBroadcasterStop() {
+	defer leaktest.Check(s.T())()
 
 	items := make(chan listener.Notification)
 	errs := make(chan error)
@@ -189,36 +191,36 @@ func (s *BroadcasterSuite) TestBroadcasterStop(c *check.C) {
 	}
 	stop := make(chan bool)
 	b, err := NewNotificationBroadcaster(l, stop)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	ch1 := b.Subscribe(1)
 
 	// Notify
 	items <- tn
 	me := <-ch1
-	c.Check(me, check.DeepEquals, tn)
+	s.Equal(tn, me)
 
 	// Close the main channel
 	close(items)
 	_, more := <-ch1
-	c.Check(more, check.Equals, false)
+	s.False(more)
 }
 
-func (s *BroadcasterSuite) TestBroadcasterIP(c *check.C) {
+func (s *BroadcasterSuite) TestBroadcasterIP() {
 	b := &NotificationBroadcaster{}
-	c.Assert(b.IP(), check.Equals, "")
+	s.Require().Equal("", b.IP())
 
 	b.listener = &FakeListener{
 		ip: "10.16.17.18",
 	}
-	c.Assert(b.IP(), check.Equals, "10.16.17.18")
+	s.Require().Equal("10.16.17.18", b.IP())
 }
 
 // TestUnsubscribeAfterStop verifies that Unsubscribe does not block when called
 // after the broadcaster has stopped. This was a bug where the send to the
 // unsubscribe channel would block forever if the broadcast loop had exited.
-func (s *BroadcasterSuite) TestUnsubscribeAfterStop(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *BroadcasterSuite) TestUnsubscribeAfterStop() {
+	defer leaktest.Check(s.T())()
 
 	items := make(chan listener.Notification)
 	errs := make(chan error)
@@ -228,7 +230,7 @@ func (s *BroadcasterSuite) TestUnsubscribeAfterStop(c *check.C) {
 	}
 	stop := make(chan bool)
 	b, err := NewNotificationBroadcaster(l, stop)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	// Subscribe to get a channel
 	ch := b.Subscribe(1)
@@ -252,15 +254,15 @@ func (s *BroadcasterSuite) TestUnsubscribeAfterStop(c *check.C) {
 	case <-done:
 		// Success - Unsubscribe returned
 	case <-time.After(time.Second):
-		c.Fatal("Unsubscribe blocked after broadcaster stopped")
+		s.T().Fatal("Unsubscribe blocked after broadcaster stopped")
 	}
 }
 
 // TestSubscribeAfterStop verifies that Subscribe does not block when called
 // after the broadcaster has stopped, returns nil, and that calling Unsubscribe
 // on the nil channel does not leak goroutines.
-func (s *BroadcasterSuite) TestSubscribeAfterStop(c *check.C) {
-	defer leaktest.Check(c)()
+func (s *BroadcasterSuite) TestSubscribeAfterStop() {
+	defer leaktest.Check(s.T())()
 
 	items := make(chan listener.Notification)
 	errs := make(chan error)
@@ -270,7 +272,7 @@ func (s *BroadcasterSuite) TestSubscribeAfterStop(c *check.C) {
 	}
 	stop := make(chan bool)
 	b, err := NewNotificationBroadcaster(l, stop)
-	c.Check(err, check.IsNil)
+	s.NoError(err)
 
 	// Stop the broadcaster by signaling the stop channel
 	stop <- true
@@ -291,9 +293,9 @@ func (s *BroadcasterSuite) TestSubscribeAfterStop(c *check.C) {
 	select {
 	case <-done:
 		// Success - Subscribe returned
-		c.Assert(ch, check.IsNil)
+		s.Require().Nil(ch)
 	case <-time.After(time.Second):
-		c.Fatal("Subscribe blocked after broadcaster stopped")
+		s.T().Fatal("Subscribe blocked after broadcaster stopped")
 	}
 
 	// Unsubscribe(nil) should not block or leak goroutines
@@ -309,9 +311,9 @@ func (s *BroadcasterSuite) TestSubscribeAfterStop(c *check.C) {
 
 	select {
 	case <-done2:
-		c.Assert(ch2, check.IsNil)
+		s.Require().Nil(ch2)
 	case <-time.After(time.Second):
-		c.Fatal("SubscribeOne blocked after broadcaster stopped")
+		s.T().Fatal("SubscribeOne blocked after broadcaster stopped")
 	}
 
 	// Unsubscribe(nil) should not block or leak goroutines
@@ -321,7 +323,7 @@ func (s *BroadcasterSuite) TestSubscribeAfterStop(c *check.C) {
 // TestStopDuringSubscribe verifies that a stop sent while Subscribe and
 // Unsubscribe calls are in flight still reaches the broadcast loop, which
 // acks it by closing the stop channel.
-func (s *BroadcasterSuite) TestStopDuringSubscribe(c *check.C) {
+func (s *BroadcasterSuite) TestStopDuringSubscribe() {
 	for trial := 0; trial < 10; trial++ {
 		l := &FakeListener{
 			items: make(chan listener.Notification),
@@ -329,7 +331,7 @@ func (s *BroadcasterSuite) TestStopDuringSubscribe(c *check.C) {
 		}
 		stop := make(chan bool)
 		b, err := NewNotificationBroadcaster(l, stop)
-		c.Assert(err, check.IsNil)
+		s.Require().NoError(err)
 
 		quit := make(chan struct{})
 		wg := &sync.WaitGroup{}
@@ -354,7 +356,7 @@ func (s *BroadcasterSuite) TestStopDuringSubscribe(c *check.C) {
 		case <-stop:
 			// Success - the broadcast loop received the stop and closed the channel.
 		case <-time.After(time.Second):
-			c.Fatalf("trial %d: broadcaster did not ack stop; a subscriber took the stop signal", trial)
+			s.T().Fatalf("trial %d: broadcaster did not ack stop; a subscriber took the stop signal", trial)
 		}
 		close(quit)
 		wg.Wait()

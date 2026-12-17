@@ -7,17 +7,22 @@ import (
 	"context"
 	"errors"
 	"io"
+	"testing"
 	"time"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/types"
 )
 
-type RangeCacheSuite struct{}
+type RangeCacheSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&RangeCacheSuite{})
+func TestRangeCacheSuite(t *testing.T) {
+	suite.Run(t, &RangeCacheSuite{})
+}
 
 var rangeCacheModTime = time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 
@@ -83,50 +88,50 @@ func newRangeCache(storage rsstorage.StorageServer, q Queue) RangeFileCache {
 	return fc.(RangeFileCache)
 }
 
-func (s *RangeCacheSuite) TestHit(c *check.C) {
+func (s *RangeCacheSuite) TestHit() {
 	storage := &rangeStorage{filled: true, data: []byte("0123456789")}
 	q := &fillingQueue{storage: storage}
 	cache := newRangeCache(storage, q)
 	spec := ResolverSpec{Work: &FakeWork{address: "addr"}}
 
 	r, size, mod, err := cache.GetRange(context.Background(), spec, 3, 4)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	got, _ := io.ReadAll(r)
-	c.Check(r.Close(), check.IsNil)
-	c.Check(string(got), check.Equals, "3456")
-	c.Check(size, check.Equals, int64(10))
-	c.Check(mod.Equal(rangeCacheModTime), check.Equals, true)
+	s.Nil(r.Close())
+	s.Equal("3456", string(got))
+	s.Equal(int64(10), size)
+	s.True(mod.Equal(rangeCacheModTime))
 
 	// The decision: ranged read from storage; no queue work, no full Get.
-	c.Check(q.pushes, check.Equals, 0)
-	c.Check(storage.gets, check.Equals, 0)
-	c.Assert(storage.rangeCalls, check.HasLen, 1)
-	c.Check(storage.rangeCalls[0].offset, check.Equals, int64(3))
-	c.Check(storage.rangeCalls[0].length, check.Equals, int64(4))
+	s.Equal(0, q.pushes)
+	s.Equal(0, storage.gets)
+	s.Require().Len(storage.rangeCalls, 1)
+	s.Equal(int64(3), storage.rangeCalls[0].offset)
+	s.Equal(int64(4), storage.rangeCalls[0].length)
 }
 
-func (s *RangeCacheSuite) TestMissFillsCacheThenRangesStorage(c *check.C) {
+func (s *RangeCacheSuite) TestMissFillsCacheThenRangesStorage() {
 	storage := &rangeStorage{filled: false, data: []byte("0123456789")}
 	q := &fillingQueue{storage: storage}
 	cache := newRangeCache(storage, q)
 	spec := ResolverSpec{Work: &FakeWork{address: "addr"}}
 
 	r, size, _, err := cache.GetRange(context.Background(), spec, 7, 100)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	got, _ := io.ReadAll(r)
-	c.Check(r.Close(), check.IsNil)
-	c.Check(string(got), check.Equals, "789")
-	c.Check(size, check.Equals, int64(10))
+	s.Nil(r.Close())
+	s.Equal("789", string(got))
+	s.Equal(int64(10), size)
 
 	// The cache was filled from the origin (one push), and the one ranged read
 	// happened afterwards, against storage. The origin was never ranged.
-	c.Check(q.pushes, check.Equals, 1)
-	c.Assert(storage.rangeCalls, check.HasLen, 1)
-	c.Check(storage.rangeCalls[0].filledAtCall, check.Equals, true)
-	c.Check(storage.gets, check.Equals, 0)
+	s.Equal(1, q.pushes)
+	s.Require().Len(storage.rangeCalls, 1)
+	s.True(storage.rangeCalls[0].filledAtCall)
+	s.Equal(0, storage.gets)
 }
 
-func (s *RangeCacheSuite) TestUnsupportedStorageFallsBack(c *check.C) {
+func (s *RangeCacheSuite) TestUnsupportedStorageFallsBack() {
 	// DummyStorageServer has no GetRange.
 	storage := &rsstorage.DummyStorageServer{}
 	q := &fakeQueue{}
@@ -134,12 +139,12 @@ func (s *RangeCacheSuite) TestUnsupportedStorageFallsBack(c *check.C) {
 	spec := ResolverSpec{Work: &FakeWork{address: "addr"}}
 
 	_, _, _, err := cache.GetRange(context.Background(), spec, 0, 1)
-	c.Check(errors.Is(err, rsstorage.ErrRangeNotSupported), check.Equals, true)
+	s.True(errors.Is(err, rsstorage.ErrRangeNotSupported))
 	// It did not queue work: the caller's fallback Get does that.
-	c.Check(q.AddParams, check.HasLen, 0)
+	s.Len(q.AddParams, 0)
 }
 
-func (s *RangeCacheSuite) TestInvalidRangeDoesNotFillCache(c *check.C) {
+func (s *RangeCacheSuite) TestInvalidRangeDoesNotFillCache() {
 	storage := &rangeStorage{filled: false, data: []byte("0123456789")}
 	q := &fillingQueue{storage: storage}
 	cache := newRangeCache(storage, q)
@@ -147,20 +152,20 @@ func (s *RangeCacheSuite) TestInvalidRangeDoesNotFillCache(c *check.C) {
 
 	for _, rng := range [][2]int64{{-1, 5}, {0, 0}, {0, -3}} {
 		_, _, _, err := cache.GetRange(context.Background(), spec, rng[0], rng[1])
-		c.Check(errors.Is(err, rsstorage.ErrInvalidRange), check.Equals, true)
+		s.True(errors.Is(err, rsstorage.ErrInvalidRange))
 	}
-	c.Check(q.pushes, check.Equals, 0)
+	s.Equal(0, q.pushes)
 }
 
-func (s *RangeCacheSuite) TestNotSatisfiablePassesThrough(c *check.C) {
+func (s *RangeCacheSuite) TestNotSatisfiablePassesThrough() {
 	storage := &rangeStorage{filled: true, data: []byte("0123456789")}
 	cache := newRangeCache(storage, &fillingQueue{storage: storage})
 	spec := ResolverSpec{Work: &FakeWork{address: "addr"}}
 
 	_, _, _, err := cache.GetRange(context.Background(), spec, 10, 1)
 	var rerr *rsstorage.RangeNotSatisfiableError
-	c.Assert(errors.As(err, &rerr), check.Equals, true)
-	c.Check(rerr.Size, check.Equals, int64(10))
+	s.Require().True(errors.As(err, &rerr))
+	s.Equal(int64(10), rerr.Size)
 }
 
 func newMemoryBackedRange(storage rsstorage.StorageServer, q Queue) CacheProvider {
@@ -168,40 +173,40 @@ func newMemoryBackedRange(storage rsstorage.StorageServer, q Queue) CacheProvide
 	return NewMemoryBackedFileCache(MemoryBackedFileCacheConfig{FileCache: fc})
 }
 
-func (s *RangeCacheSuite) TestMemoryBackedRanges(c *check.C) {
+func (s *RangeCacheSuite) TestMemoryBackedRanges() {
 	storage := &rangeStorage{filled: true, data: []byte("0123456789")}
 	cache := newMemoryBackedRange(storage, &fillingQueue{storage: storage})
 	rc, ok := cache.(RangeFileCache)
-	c.Assert(ok, check.Equals, true)
+	s.Require().True(ok)
 	spec := ResolverSpec{Work: &FakeWork{address: "addr"}}
 
 	r, size, mod, err := rc.GetRange(context.Background(), spec, 3, 4)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	got, _ := io.ReadAll(r)
-	c.Check(r.Close(), check.IsNil)
-	c.Check(string(got), check.Equals, "3456")
-	c.Check(size, check.Equals, int64(10))
-	c.Check(mod.Equal(rangeCacheModTime), check.Equals, true)
+	s.Nil(r.Close())
+	s.Equal("3456", string(got))
+	s.Equal(int64(10), size)
+	s.True(mod.Equal(rangeCacheModTime))
 }
 
 // noRangeCache is a FileCache with no GetRange.
 type noRangeCache struct{ FileCache }
 
-func (s *RangeCacheSuite) TestMemoryBackedInnerCannotRange(c *check.C) {
+func (s *RangeCacheSuite) TestMemoryBackedInnerCannotRange() {
 	cache := NewMemoryBackedFileCache(MemoryBackedFileCacheConfig{FileCache: noRangeCache{}})
 	spec := ResolverSpec{Work: &FakeWork{address: "addr"}}
 
 	_, _, _, err := cache.GetRange(context.Background(), spec, 0, 1)
-	c.Check(errors.Is(err, rsstorage.ErrRangeNotSupported), check.Equals, true)
+	s.True(errors.Is(err, rsstorage.ErrRangeNotSupported))
 }
 
-func (s *RangeCacheSuite) TestMemoryBackedNotSatisfiable(c *check.C) {
+func (s *RangeCacheSuite) TestMemoryBackedNotSatisfiable() {
 	storage := &rangeStorage{filled: true, data: []byte("0123456789")}
 	cache := newMemoryBackedRange(storage, &fillingQueue{storage: storage})
 	spec := ResolverSpec{Work: &FakeWork{address: "addr"}}
 
 	_, _, _, err := cache.(RangeFileCache).GetRange(context.Background(), spec, 10, 1)
 	var rerr *rsstorage.RangeNotSatisfiableError
-	c.Assert(errors.As(err, &rerr), check.Equals, true)
-	c.Check(rerr.Size, check.Equals, int64(10))
+	s.Require().True(errors.As(err, &rerr))
+	s.Equal(int64(10), rerr.Size)
 }

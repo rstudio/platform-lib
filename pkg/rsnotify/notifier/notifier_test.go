@@ -8,14 +8,16 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-type NotifierSuite struct{}
+type NotifierSuite struct {
+	suite.Suite
+}
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
-
-var _ = check.Suite(&NotifierSuite{})
+func TestNotifierSuite(t *testing.T) {
+	suite.Run(t, &NotifierSuite{})
+}
 
 type fakeProvider struct {
 	notified []string
@@ -34,28 +36,28 @@ func (f *fakeProvider) Notify(ctx context.Context, channelName string, msg []byt
 	return nil
 }
 
-func (s *NotifierSuite) TestNew(c *check.C) {
+func (s *NotifierSuite) TestNew() {
 	p := &fakeProvider{}
 	n := NewNotifier(Args{Provider: p, MaxChunks: 20, MaxChunkSize: 500, Chunking: true})
 	n.newGuid = nil
-	c.Assert(n, check.DeepEquals, &Notifier{
+	s.Require().Equal(&Notifier{
 		provider:     p,
 		maxChunks:    20,
 		maxChunkSize: 500,
 		chunking:     true,
-	})
+	}, n)
 
 	n = NewNotifier(Args{Provider: p, MaxChunks: 20})
 	n.newGuid = nil
-	c.Assert(n, check.DeepEquals, &Notifier{
+	s.Require().Equal(&Notifier{
 		provider:     p,
 		maxChunks:    20,
 		maxChunkSize: defaultMaxChunkSize,
 		chunking:     false,
-	})
+	}, n)
 }
 
-func (s *NotifierSuite) TestNotify(c *check.C) {
+func (s *NotifierSuite) TestNotify() {
 	p := &fakeProvider{}
 	n := NewNotifier(Args{Provider: p, MaxChunks: 10, Chunking: true})
 	err := n.Notify(context.Background(), "test", &fakeNotification{
@@ -65,13 +67,13 @@ func (s *NotifierSuite) TestNotify(c *check.C) {
 			"Canada",
 		},
 	})
-	c.Assert(err, check.IsNil)
-	c.Assert(p.notified, check.DeepEquals, []string{
+	s.Require().NoError(err)
+	s.Require().Equal([]string{
 		`{"Name":"John Doe","Visited":["USA","Canada"]}`,
-	})
+	}, p.notified)
 }
 
-func (s *NotifierSuite) TestNotifyChunks(c *check.C) {
+func (s *NotifierSuite) TestNotifyChunks() {
 	newGuid := func() string {
 		return "254d1bd9-aa29-4116-97e8-e9c302b7dd84"
 	}
@@ -90,24 +92,24 @@ func (s *NotifierSuite) TestNotifyChunks(c *check.C) {
 		},
 	}
 	err := n.Notify(context.Background(), "test", notification)
-	c.Assert(err, check.IsNil)
-	c.Assert(p.notified, check.DeepEquals, []string{
+	s.Require().NoError(err)
+	s.Require().Equal([]string{
 		"01/03:254d1bd9-aa29-4116-97e8-e9c302b7dd84\n{\"Name\":\"John Doe\",\"Visited\":[\"New",
 		"02/03:254d1bd9-aa29-4116-97e8-e9c302b7dd84\n York\",\"Tokyo\",\"Chicago\",\"Paris\",\"",
 		"03/03:254d1bd9-aa29-4116-97e8-e9c302b7dd84\nLondon\",\"Munich\"]}",
-	})
+	}, p.notified)
 
 	// Turn off chunking
 	n.chunking = false
 	p.notified = make([]string, 0)
 	err = n.Notify(context.Background(), "test", notification)
-	c.Assert(err, check.IsNil)
-	c.Assert(p.notified, check.DeepEquals, []string{
+	s.Require().NoError(err)
+	s.Require().Equal([]string{
 		"{\"Name\":\"John Doe\",\"Visited\":[\"New York\",\"Tokyo\",\"Chicago\",\"Paris\",\"London\",\"Munich\"]}",
-	})
+	}, p.notified)
 }
 
-func (s *NotifierSuite) TestNotifyTooLarge(c *check.C) {
+func (s *NotifierSuite) TestNotifyTooLarge() {
 	p := &fakeProvider{}
 	n := NewNotifier(Args{Provider: p, MaxChunks: 1, MaxChunkSize: 20, Chunking: true})
 	err := n.Notify(context.Background(), "test", &fakeNotification{
@@ -117,17 +119,17 @@ func (s *NotifierSuite) TestNotifyTooLarge(c *check.C) {
 			"Tokyo",
 		},
 	})
-	c.Assert(err, check.DeepEquals, ErrMessageToLarge)
+	s.Require().Equal(ErrMessageToLarge, err)
 }
 
-func (s *NotifierSuite) TestHeader(c *check.C) {
+func (s *NotifierSuite) TestHeader() {
 	guid := uuid.New().String()
 	h := chunkHeader(4, 11, guid)
-	c.Assert(h, check.DeepEquals, fmt.Sprintf("04/11:%s\n", guid))
-	c.Assert(len(h), check.Equals, headerSize)
+	s.Require().Equal(fmt.Sprintf("04/11:%s\n", guid), h)
+	s.Require().Len(h, headerSize)
 }
 
-func (s *NotifierSuite) TestIsChunk(c *check.C) {
+func (s *NotifierSuite) TestIsChunk() {
 	cases := []struct {
 		val    string
 		desc   string
@@ -155,11 +157,11 @@ func (s *NotifierSuite) TestIsChunk(c *check.C) {
 		},
 	}
 	for _, test := range cases {
-		c.Assert(IsChunk([]byte(test.val)), check.Equals, test.result, check.Commentf(test.desc))
+		s.Require().Equal(test.result, IsChunk([]byte(test.val)), test.desc)
 	}
 }
 
-func (s *NotifierSuite) TestParseChunk(c *check.C) {
+func (s *NotifierSuite) TestParseChunk() {
 	cases := []struct {
 		val    string
 		desc   string
@@ -205,10 +207,10 @@ func (s *NotifierSuite) TestParseChunk(c *check.C) {
 	for _, test := range cases {
 		r, err := ParseChunk([]byte(test.val))
 		if test.err != "" {
-			c.Assert(err, check.ErrorMatches, test.err, check.Commentf(test.desc))
+			s.Require().EqualError(err, test.err, test.desc)
 		} else {
-			c.Assert(err, check.IsNil, check.Commentf(test.desc))
-			c.Assert(r, check.DeepEquals, test.result, check.Commentf(test.desc))
+			s.Require().NoError(err, test.desc)
+			s.Require().Equal(test.result, r, test.desc)
 		}
 	}
 }

@@ -11,13 +11,15 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
 	rtypes "github.com/rstudio/platform-lib/v4/pkg/rsstorage/types"
@@ -95,12 +97,12 @@ func s3RangeData() []byte {
 
 // newRangeServer stores a plain object at prefix/dir/plain and a chunked one
 // (chunk size 10, short last chunk) at prefix/dir/chunked.
-func newRangeServer(c *check.C) (*StorageServer, *rangeS3, []byte) {
+func newRangeServer(t *testing.T) (*StorageServer, *rangeS3, []byte) {
 	data := s3RangeData()
 	svc := &rangeS3{objects: map[string][]byte{"prefix/dir/plain": data}}
 
 	info, err := json.Marshal(rtypes.ChunksInfo{ChunkSize: 10, NumChunks: 10, FileSize: 95, Complete: true, ModTime: rangeModTime})
-	c.Assert(err, check.IsNil)
+	require.NoError(t, err)
 	svc.objects["prefix/dir/chunked/info.json"] = info
 	for i := 0; i < 10; i++ {
 		svc.objects[fmt.Sprintf("prefix/dir/chunked/%08d", i+1)] = data[i*10 : min((i+1)*10, 95)]
@@ -108,19 +110,19 @@ func newRangeServer(c *check.C) (*StorageServer, *rangeS3, []byte) {
 	return &StorageServer{bucket: "test", prefix: "prefix", svc: svc}, svc, data
 }
 
-func readRange(c *check.C, server *StorageServer, addr string, offset, length int64) ([]byte, int64, *rtypes.ChunksInfo) {
+func readRange(t *testing.T, server *StorageServer, addr string, offset, length int64) ([]byte, int64, *rtypes.ChunksInfo) {
 	r, info, size, mod, ok, err := server.GetRange(context.Background(), "dir", addr, offset, length)
-	c.Assert(err, check.IsNil)
-	c.Assert(ok, check.Equals, true)
-	c.Check(mod.Equal(rangeModTime), check.Equals, true)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.True(t, mod.Equal(rangeModTime))
 	got, err := io.ReadAll(r)
-	c.Assert(err, check.IsNil)
-	c.Check(r.Close(), check.IsNil)
+	require.NoError(t, err)
+	assert.Nil(t, r.Close())
 	return got, size, info
 }
 
-func (s *S3StorageServerSuite) TestGetRangePlain(c *check.C) {
-	server, svc, data := newRangeServer(c)
+func (s *S3StorageServerSuite) TestGetRangePlain() {
+	server, svc, data := newRangeServer(s.T())
 	var _ rsstorage.RangeGetter = server
 
 	cases := []struct {
@@ -136,40 +138,40 @@ func (s *S3StorageServerSuite) TestGetRangePlain(c *check.C) {
 	}
 	for _, tc := range cases {
 		svc.reset()
-		got, size, info := readRange(c, server, "plain", tc.offset, tc.length)
-		c.Check(string(got), check.Equals, string(data[tc.want[0]:tc.want[1]]), check.Commentf(tc.name))
-		c.Check(size, check.Equals, int64(95), check.Commentf(tc.name))
-		c.Check(info, check.IsNil, check.Commentf(tc.name))
+		got, size, info := readRange(s.T(), server, "plain", tc.offset, tc.length)
+		s.Equal(string(data[tc.want[0]:tc.want[1]]), string(got), tc.name)
+		s.Equal(int64(95), size, tc.name)
+		s.Nil(info, tc.name)
 		// The decision: one GetObject, for the object, with the range. No full download.
-		c.Check(svc.gets, check.DeepEquals, []recordedGet{{"prefix/dir/plain", tc.wantRange}}, check.Commentf(tc.name))
+		s.Equal([]recordedGet{{"prefix/dir/plain", tc.wantRange}}, svc.gets, tc.name)
 	}
 }
 
-func (s *S3StorageServerSuite) TestGetRangeNotSatisfiableAndInvalid(c *check.C) {
-	server, _, _ := newRangeServer(c)
+func (s *S3StorageServerSuite) TestGetRangeNotSatisfiableAndInvalid() {
+	server, _, _ := newRangeServer(s.T())
 	ctx := context.Background()
 
 	for _, addr := range []string{"plain", "chunked"} {
 		for _, off := range []int64{95, 96, 5000} {
 			_, _, _, _, _, err := server.GetRange(ctx, "dir", addr, off, 1)
-			c.Check(errors.Is(err, rsstorage.ErrRangeNotSatisfiable), check.Equals, true, check.Commentf("%s %d", addr, off))
+			s.True(errors.Is(err, rsstorage.ErrRangeNotSatisfiable), "%s %d", addr, off)
 			var rerr *rsstorage.RangeNotSatisfiableError
-			c.Assert(errors.As(err, &rerr), check.Equals, true, check.Commentf("%s %d", addr, off))
-			c.Check(rerr.Size, check.Equals, int64(95))
+			s.Require().True(errors.As(err, &rerr), "%s %d", addr, off)
+			s.Equal(int64(95), rerr.Size)
 		}
 		for _, in := range [][2]int64{{-1, 5}, {0, 0}, {0, -3}} {
 			_, _, _, _, _, err := server.GetRange(ctx, "dir", addr, in[0], in[1])
-			c.Check(errors.Is(err, rsstorage.ErrInvalidRange), check.Equals, true, check.Commentf("%s %v", addr, in))
+			s.True(errors.Is(err, rsstorage.ErrInvalidRange), "%s %v", addr, in)
 		}
 	}
 
 	_, _, _, _, ok, err := server.GetRange(ctx, "dir", "missing", 0, 1)
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, false)
+	s.NoError(err)
+	s.False(ok)
 }
 
-func (s *S3StorageServerSuite) TestGetRangeChunked(c *check.C) {
-	server, svc, data := newRangeServer(c)
+func (s *S3StorageServerSuite) TestGetRangeChunked() {
+	server, svc, data := newRangeServer(s.T())
 
 	cases := []struct {
 		name           string
@@ -187,10 +189,10 @@ func (s *S3StorageServerSuite) TestGetRangeChunked(c *check.C) {
 
 	for _, tc := range cases {
 		svc.reset()
-		got, size, info := readRange(c, server, "chunked", tc.offset, tc.length)
-		c.Check(string(got), check.Equals, string(data[tc.want[0]:tc.want[1]]), check.Commentf(tc.name))
-		c.Check(size, check.Equals, int64(95), check.Commentf(tc.name))
-		c.Check(info != nil, check.Equals, true, check.Commentf(tc.name))
+		got, size, info := readRange(s.T(), server, "chunked", tc.offset, tc.length)
+		s.Equal(string(data[tc.want[0]:tc.want[1]]), string(got), tc.name)
+		s.Equal(int64(95), size, tc.name)
+		s.True(info != nil, tc.name)
 
 		// The decision: the plain-object probe, info.json, then only the chunks the range
 		// touches, each with its own range. Nothing before the offset is requested.
@@ -201,18 +203,18 @@ func (s *S3StorageServerSuite) TestGetRangeChunked(c *check.C) {
 		for _, g := range tc.wantGets {
 			want = append(want, "prefix/dir/chunked/"+g)
 		}
-		c.Check(svc.keys(), check.Equals, strings.Join(want, "\n"), check.Commentf(tc.name))
+		s.Equal(strings.Join(want, "\n"), svc.keys(), tc.name)
 	}
 }
 
-func (s *S3StorageServerSuite) TestGetRangeKMSNotSupported(c *check.C) {
-	server, svc, _ := newRangeServer(c)
+func (s *S3StorageServerSuite) TestGetRangeKMSNotSupported() {
+	server, svc, _ := newRangeServer(s.T())
 	svc.kms = true
 	for _, addr := range []string{"plain", "chunked"} {
 		_, _, _, _, ok, err := server.GetRange(context.Background(), "dir", addr, 0, 5)
-		c.Check(errors.Is(err, rsstorage.ErrRangeNotSupported), check.Equals, true)
-		c.Check(ok, check.Equals, false)
+		s.True(errors.Is(err, rsstorage.ErrRangeNotSupported))
+		s.False(ok)
 	}
 	// Nothing was fetched: no decrypt-and-skip fallback.
-	c.Check(svc.gets, check.HasLen, 0)
+	s.Len(svc.gets, 0)
 }

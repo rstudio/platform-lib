@@ -5,28 +5,34 @@ package queue
 import (
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-type QueueSuite struct{}
+type QueueSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&QueueSuite{})
+func TestQueueSuite(t *testing.T) {
+	suite.Run(t, &QueueSuite{})
+}
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+type TypesSuite struct {
+	suite.Suite
+}
 
-type TypesSuite struct{}
+func TestTypesSuite(t *testing.T) {
+	suite.Run(t, &TypesSuite{})
+}
 
-var _ = check.Suite(&TypesSuite{})
-
-func (s *TypesSuite) TestNewQueuePermitExtendNotification(c *check.C) {
+func (s *TypesSuite) TestNewQueuePermitExtendNotification() {
 	r := NewQueuePermitExtendNotification(456, 8)
-	c.Assert(r.Guid(), check.HasLen, 36)
+	s.Require().Len(r.Guid(), 36)
 	r.GuidVal = ""
-	c.Assert(r, check.DeepEquals, &QueuePermitExtendNotification{
+	s.Require().Equal(&QueuePermitExtendNotification{
 		GuidVal:     "",
 		PermitID:    456,
 		MessageType: uint8(8),
-	})
-	c.Assert(r.Guid(), check.Equals, "")
-	c.Assert(r.Type(), check.Equals, uint8(8))
+	}, r)
+	s.Require().Equal("", r.Guid())
+	s.Require().Equal(uint8(8), r.Type())
 }

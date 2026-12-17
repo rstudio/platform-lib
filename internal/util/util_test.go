@@ -5,7 +5,15 @@ package util
 import (
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+// PackageSuite has no tests. It wires this package into the test run, as
+// scripts/test-wiring.sh requires.
+type PackageSuite struct {
+	suite.Suite
+}
+
+func TestPackageSuite(t *testing.T) {
+	suite.Run(t, &PackageSuite{})
+}

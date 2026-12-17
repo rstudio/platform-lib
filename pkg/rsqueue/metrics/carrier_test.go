@@ -5,11 +5,13 @@ package metrics
 import (
 	"testing"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+type CarrierSuite struct {
+	suite.Suite
+}
 
-type CarrierSuite struct{}
-
-var _ = check.Suite(&CarrierSuite{})
+func TestCarrierSuite(t *testing.T) {
+	suite.Run(t, &CarrierSuite{})
+}

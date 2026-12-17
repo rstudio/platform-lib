@@ -9,16 +9,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"testing"
 	"time"
 
-	"gopkg.in/check.v1"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/types"
 )
 
-type RangeSuite struct{}
+type RangeSuite struct {
+	suite.Suite
+}
 
-var _ = check.Suite(&RangeSuite{})
+func TestRangeSuite(t *testing.T) {
+	suite.Run(t, &RangeSuite{})
+}
 
 // mapServer serves objects from a map and records every Get. It has no GetRange.
 type mapServer struct {
@@ -52,33 +57,33 @@ func (s *rangeMapServer) GetRange(ctx context.Context, dir, address string, offs
 	return io.NopCloser(bytes.NewReader([]byte("xyz"))), nil, 10, time.Time{}, true, nil
 }
 
-func (s *RangeSuite) TestClampRange(c *check.C) {
+func (s *RangeSuite) TestClampRange() {
 	n, err := ClampRange(0, 10, 100)
-	c.Check(err, check.IsNil)
-	c.Check(n, check.Equals, int64(10))
+	s.NoError(err)
+	s.Equal(int64(10), n)
 
 	n, err = ClampRange(95, 10, 100)
-	c.Check(err, check.IsNil)
-	c.Check(n, check.Equals, int64(5))
+	s.NoError(err)
+	s.Equal(int64(5), n)
 
 	// RFC 9110: a first position at or past the length is not satisfiable.
 	for _, off := range []int64{100, 101} {
 		_, err = ClampRange(off, 1, 100)
 		var rerr *RangeNotSatisfiableError
-		c.Assert(errors.As(err, &rerr), check.Equals, true)
-		c.Check(rerr.Size, check.Equals, int64(100))
-		c.Check(errors.Is(err, ErrRangeNotSatisfiable), check.Equals, true)
+		s.Require().True(errors.As(err, &rerr))
+		s.Equal(int64(100), rerr.Size)
+		s.True(errors.Is(err, ErrRangeNotSatisfiable))
 	}
 	_, err = ClampRange(0, 1, 0)
-	c.Check(errors.Is(err, ErrRangeNotSatisfiable), check.Equals, true)
+	s.True(errors.Is(err, ErrRangeNotSatisfiable))
 
 	for _, in := range [][2]int64{{-1, 5}, {0, 0}, {0, -1}} {
 		_, err = ClampRange(in[0], in[1], 100)
-		c.Check(errors.Is(err, ErrInvalidRange), check.Equals, true)
+		s.True(errors.Is(err, ErrInvalidRange))
 	}
 }
 
-func (s *RangeSuite) TestMetadataGetRange(c *check.C) {
+func (s *RangeSuite) TestMetadataGetRange() {
 	ctx := context.Background()
 	store := &cacheStore{}
 
@@ -86,13 +91,13 @@ func (s *RangeSuite) TestMetadataGetRange(c *check.C) {
 	inner := &rangeMapServer{}
 	server := NewMetadataStorageServer(MetadataStorageServerArgs{Name: "test", Server: inner, Store: store})
 	r, _, size, _, ok, err := server.(RangeGetter).GetRange(ctx, "dir", "addr", 4, 3)
-	c.Assert(err, check.IsNil)
-	c.Check(ok, check.Equals, true)
-	c.Check(size, check.Equals, int64(10))
+	s.Require().NoError(err)
+	s.True(ok)
+	s.Equal(int64(10), size)
 	got, _ := io.ReadAll(r)
-	c.Check(string(got), check.Equals, "xyz")
-	c.Check(inner.called, check.Equals, [3]int64{4, 3, 1})
-	c.Check(store.used, check.Equals, "dir/addr")
+	s.Equal("xyz", string(got))
+	s.Equal([3]int64{4, 3, 1}, inner.called)
+	s.Equal("dir/addr", store.used)
 
 	// A not-found item records no access.
 	store.used = ""
@@ -100,22 +105,22 @@ func (s *RangeSuite) TestMetadataGetRange(c *check.C) {
 	notFound := &notFoundRange{}
 	server = NewMetadataStorageServer(MetadataStorageServerArgs{Name: "test", Server: notFound, Store: store})
 	_, _, _, _, ok, err = server.(RangeGetter).GetRange(ctx, "dir", "addr", 0, 1)
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, false)
-	c.Check(store.used, check.Equals, "")
+	s.NoError(err)
+	s.False(ok)
+	s.Equal("", store.used)
 
 	// Inner errors pass through, and record nothing.
 	inner = &rangeMapServer{err: ErrRangeNotSupported}
 	server = NewMetadataStorageServer(MetadataStorageServerArgs{Name: "test", Server: inner, Store: store})
 	_, _, _, _, _, err = server.(RangeGetter).GetRange(ctx, "dir", "addr", 0, 1)
-	c.Check(errors.Is(err, ErrRangeNotSupported), check.Equals, true)
-	c.Check(store.used, check.Equals, "")
+	s.True(errors.Is(err, ErrRangeNotSupported))
+	s.Equal("", store.used)
 
 	// An inner server without GetRange is not supported (and the wrapper does not panic).
 	server = NewMetadataStorageServer(MetadataStorageServerArgs{Name: "test", Server: &DummyStorageServer{}, Store: store})
 	_, _, _, _, _, err = server.(RangeGetter).GetRange(ctx, "dir", "addr", 0, 1)
-	c.Check(errors.Is(err, ErrRangeNotSupported), check.Equals, true)
-	c.Check(store.used, check.Equals, "")
+	s.True(errors.Is(err, ErrRangeNotSupported))
+	s.Equal("", store.used)
 }
 
 type notFoundRange struct{ DummyStorageServer }
@@ -126,37 +131,37 @@ func (s *notFoundRange) GetRange(ctx context.Context, dir, address string, offse
 
 // Without a ranged read on the server, only the first chunk is read and trimmed; chunks
 // before the offset are never opened.
-func (s *RangeSuite) TestReadChunkedRangeFallback(c *check.C) {
+func (s *RangeSuite) TestReadChunkedRangeFallback() {
 	data := make([]byte, 95)
 	for i := range data {
 		data[i] = byte('a' + i%26)
 	}
 	info, err := json.Marshal(types.ChunksInfo{ChunkSize: 10, NumChunks: 10, FileSize: 95, Complete: true})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	server := &mapServer{objects: map[string][]byte{"dir/item/info.json": info}}
 	for i := 0; i < 10; i++ {
 		server.objects[fmt.Sprintf("dir/item/%08d", i+1)] = data[i*10 : min((i+1)*10, 95)]
 	}
 
 	r, _, size, _, ok, err := ReadChunkedRange(context.Background(), server, "dir", "item", 28, 20)
-	c.Assert(err, check.IsNil)
-	c.Check(ok, check.Equals, true)
-	c.Check(size, check.Equals, int64(95))
+	s.Require().NoError(err)
+	s.True(ok)
+	s.Equal(int64(95), size)
 	got, err := io.ReadAll(r)
-	c.Assert(err, check.IsNil)
-	c.Check(r.Close(), check.IsNil)
-	c.Check(string(got), check.Equals, string(data[28:48]))
-	c.Check(server.gets, check.DeepEquals, []string{
+	s.Require().NoError(err)
+	s.Nil(r.Close())
+	s.Equal(string(data[28:48]), string(got))
+	s.Equal([]string{
 		"dir/item/info.json", "dir/item/00000003", "dir/item/00000004", "dir/item/00000005",
-	})
+	}, server.gets)
 }
 
 // An unfinished chunked write is an error, not a read of partial data.
-func (s *RangeSuite) TestReadChunkedRangeIncomplete(c *check.C) {
+func (s *RangeSuite) TestReadChunkedRangeIncomplete() {
 	info, err := json.Marshal(types.ChunksInfo{ChunkSize: 10, NumChunks: 10, FileSize: 95, Complete: false})
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	server := &mapServer{objects: map[string][]byte{"dir/item/info.json": info}}
 	_, _, _, _, ok, err := ReadChunkedRange(context.Background(), server, "dir", "item", 0, 10)
-	c.Check(ok, check.Equals, false)
-	c.Check(errors.Is(err, ErrNoChunk), check.Equals, true)
+	s.False(ok)
+	s.True(errors.Is(err, ErrNoChunk))
 }

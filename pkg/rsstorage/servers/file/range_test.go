@@ -11,8 +11,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"gopkg.in/check.v1"
-
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage"
 	"github.com/rstudio/platform-lib/v4/pkg/rsstorage/internal/servertest"
 )
@@ -38,7 +36,7 @@ func (s *FileStorageServerSuite) rangeServer() rsstorage.StorageServer {
 	})
 }
 
-func (s *FileStorageServerSuite) putRangeData(c *check.C, server rsstorage.StorageServer, chunked bool) []byte {
+func (s *FileStorageServerSuite) putRangeData(server rsstorage.StorageServer, chunked bool) []byte {
 	data := rangeData()
 	resolve := func(w io.Writer) (string, string, error) {
 		_, err := w.Write(data)
@@ -50,7 +48,7 @@ func (s *FileStorageServerSuite) putRangeData(c *check.C, server rsstorage.Stora
 	} else {
 		_, _, err = server.Put(context.Background(), resolve, "dir", "item")
 	}
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	return data
 }
 
@@ -71,76 +69,76 @@ var rangeCases = []rangeCase{
 	{"whole object", 0, 95, [2]int{0, 95}},
 }
 
-func (s *FileStorageServerSuite) runRangeCases(c *check.C, chunked bool) {
+func (s *FileStorageServerSuite) runRangeCases(chunked bool) {
 	server := s.rangeServer()
-	data := s.putRangeData(c, server, chunked)
+	data := s.putRangeData(server, chunked)
 	rg := server.(rsstorage.RangeGetter)
 	ctx := context.Background()
 
 	for _, tc := range rangeCases {
 		r, info, size, mod, ok, err := rg.GetRange(ctx, "dir", "item", tc.offset, tc.length)
-		c.Assert(err, check.IsNil, check.Commentf(tc.name))
-		c.Assert(ok, check.Equals, true, check.Commentf(tc.name))
-		c.Check(size, check.Equals, int64(len(data)), check.Commentf(tc.name))
-		c.Check(mod.IsZero(), check.Equals, false, check.Commentf(tc.name))
-		c.Check(info != nil, check.Equals, chunked, check.Commentf(tc.name))
+		s.Require().NoError(err, tc.name)
+		s.Require().True(ok, tc.name)
+		s.Equal(int64(len(data)), size, tc.name)
+		s.False(mod.IsZero(), tc.name)
+		s.Equal(chunked, info != nil, tc.name)
 		got, err := io.ReadAll(r)
-		c.Assert(err, check.IsNil, check.Commentf(tc.name))
-		c.Check(r.Close(), check.IsNil, check.Commentf(tc.name))
-		c.Check(string(got), check.Equals, string(data[tc.want[0]:tc.want[1]]), check.Commentf(tc.name))
+		s.Require().NoError(err, tc.name)
+		s.Nil(r.Close(), tc.name)
+		s.Equal(string(data[tc.want[0]:tc.want[1]]), string(got), tc.name)
 	}
 
 	// Not found.
 	_, _, _, _, ok, err := rg.GetRange(ctx, "dir", "missing", 0, 1)
-	c.Check(err, check.IsNil)
-	c.Check(ok, check.Equals, false)
+	s.NoError(err)
+	s.False(ok)
 
 	// At the end and past the end are not satisfiable, and carry the size.
 	for _, off := range []int64{95, 96, 5000} {
 		_, _, _, _, _, err = rg.GetRange(ctx, "dir", "item", off, 1)
-		c.Check(err, check.ErrorMatches, ".*not satisfiable.*", check.Commentf("offset %d", off))
-		c.Check(errors.Is(err, rsstorage.ErrRangeNotSatisfiable), check.Equals, true, check.Commentf("offset %d", off))
+		s.ErrorContains(err, "not satisfiable", "offset %d", off)
+		s.True(errors.Is(err, rsstorage.ErrRangeNotSatisfiable), "offset %d", off)
 		var rerr *rsstorage.RangeNotSatisfiableError
-		c.Assert(errors.As(err, &rerr), check.Equals, true)
-		c.Check(rerr.Size, check.Equals, int64(95))
+		s.Require().True(errors.As(err, &rerr))
+		s.Equal(int64(95), rerr.Size)
 	}
 
 	// Negative offset, zero length and negative length are rejected.
 	for _, in := range [][2]int64{{-1, 5}, {0, 0}, {0, -3}} {
 		_, _, _, _, _, err = rg.GetRange(ctx, "dir", "item", in[0], in[1])
-		c.Check(errors.Is(err, rsstorage.ErrInvalidRange), check.Equals, true, check.Commentf("%v", in))
+		s.True(errors.Is(err, rsstorage.ErrInvalidRange), "%v", in)
 	}
 }
 
-func (s *FileStorageServerSuite) TestGetRangePlain(c *check.C) {
-	s.runRangeCases(c, false)
+func (s *FileStorageServerSuite) TestGetRangePlain() {
+	s.runRangeCases(false)
 }
 
-func (s *FileStorageServerSuite) TestGetRangeChunked(c *check.C) {
-	s.runRangeCases(c, true)
+func (s *FileStorageServerSuite) TestGetRangeChunked() {
+	s.runRangeCases(true)
 }
 
 // Chunks before the offset are deleted: the read only works if they are never opened.
-func (s *FileStorageServerSuite) TestGetRangeChunkedSkipsEarlierChunks(c *check.C) {
+func (s *FileStorageServerSuite) TestGetRangeChunkedSkipsEarlierChunks() {
 	server := s.rangeServer()
-	data := s.putRangeData(c, server, true)
+	data := s.putRangeData(server, true)
 	for i := 1; i <= 4; i++ {
-		c.Assert(os.Remove(filepath.Join(s.tempDirHelper.Dir(), "dir", "item", fmt.Sprintf("%08d", i))), check.IsNil)
+		s.Require().Nil(os.Remove(filepath.Join(s.tempDirHelper.Dir(), "dir", "item", fmt.Sprintf("%08d", i))))
 	}
 
 	// Offset 45 is in chunk 5. Read through the short last chunk.
 	r, _, _, _, ok, err := server.(rsstorage.RangeGetter).GetRange(context.Background(), "dir", "item", 45, 1000)
-	c.Assert(err, check.IsNil)
-	c.Assert(ok, check.Equals, true)
+	s.Require().NoError(err)
+	s.Require().True(ok)
 	got, err := io.ReadAll(r)
-	c.Assert(err, check.IsNil)
-	c.Check(r.Close(), check.IsNil)
-	c.Check(bytes.Equal(got, data[45:]), check.Equals, true)
+	s.Require().NoError(err)
+	s.Nil(r.Close())
+	s.True(bytes.Equal(got, data[45:]))
 
 	// And the control: a range that does need chunk 1 fails.
 	r, _, _, _, _, err = server.(rsstorage.RangeGetter).GetRange(context.Background(), "dir", "item", 0, 5)
-	c.Assert(err, check.IsNil)
+	s.Require().NoError(err)
 	_, err = io.ReadAll(r)
-	c.Check(errors.Is(err, rsstorage.ErrNoChunk), check.Equals, true)
+	s.True(errors.Is(err, rsstorage.ErrNoChunk))
 	_ = r.Close()
 }

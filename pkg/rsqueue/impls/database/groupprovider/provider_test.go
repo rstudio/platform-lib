@@ -9,15 +9,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/suite"
+
 	"github.com/rstudio/platform-lib/v4/pkg/rsqueue/groups"
-	"gopkg.in/check.v1"
 )
 
-func TestPackage(t *testing.T) { check.TestingT(t) }
+type DatabaseProviderSuite struct {
+	suite.Suite
+}
 
-type DatabaseProviderSuite struct{}
-
-var _ = check.Suite(&DatabaseProviderSuite{})
+func TestDatabaseProviderSuite(t *testing.T) {
+	suite.Run(t, &DatabaseProviderSuite{})
+}
 
 type fakeProviderStore struct {
 	result        bool
@@ -117,16 +120,16 @@ func (q *fakeGroup) CancelWork() groups.GroupQueueJob {
 	return &fakeGroup{}
 }
 
-func (s *DatabaseProviderSuite) TestNewRunner(c *check.C) {
+func (s *DatabaseProviderSuite) TestNewRunner() {
 	cstore := &fakeProviderStore{}
 	p := NewQueueGroupProvider(QueueGroupProviderConfig{Store: cstore})
-	c.Assert(p, check.DeepEquals, &QueueGroupProvider{
+	s.Require().Equal(&QueueGroupProvider{
 		cstore:       cstore,
 		pollInterval: 2 * time.Second,
-	})
+	}, p)
 }
 
-func (s *DatabaseProviderSuite) TestPollOk(c *check.C) {
+func (s *DatabaseProviderSuite) TestPollOk() {
 	cstore := &fakeProviderStore{
 		result: true,
 	}
@@ -134,10 +137,10 @@ func (s *DatabaseProviderSuite) TestPollOk(c *check.C) {
 	group := &fakeGroup{}
 	done, _ := p.poll(context.Background(), group)
 	cancelled := <-done
-	c.Check(cancelled, check.Equals, false)
+	s.False(cancelled)
 }
 
-func (s *DatabaseProviderSuite) TestPollCancelled(c *check.C) {
+func (s *DatabaseProviderSuite) TestPollCancelled() {
 	cstore := &fakeProviderStore{
 		result: true, // group work is done
 		cancel: true, // cancel work
@@ -146,10 +149,10 @@ func (s *DatabaseProviderSuite) TestPollCancelled(c *check.C) {
 	group := &fakeGroup{}
 	done, _ := p.poll(context.Background(), group)
 	cancelled := <-done
-	c.Check(cancelled, check.Equals, true)
+	s.True(cancelled)
 }
 
-func (s *DatabaseProviderSuite) TestPollFast(c *check.C) {
+func (s *DatabaseProviderSuite) TestPollFast() {
 	cstore := &fakeProviderStore{
 		result: false, // group work is not done at first
 	}
@@ -174,10 +177,10 @@ func (s *DatabaseProviderSuite) TestPollFast(c *check.C) {
 	done, _ := p.poll(context.Background(), group)
 	<-done
 
-	c.Check(groupDone, check.Equals, true)
+	s.True(groupDone)
 }
 
-func (s *DatabaseProviderSuite) TestPollErr(c *check.C) {
+func (s *DatabaseProviderSuite) TestPollErr() {
 	cstore := &fakeProviderStore{
 		errs: errors.New("db error"), // db errs
 	}
@@ -185,10 +188,10 @@ func (s *DatabaseProviderSuite) TestPollErr(c *check.C) {
 	group := &fakeGroup{}
 	_, errCh := p.poll(context.Background(), group)
 	err := <-errCh
-	c.Assert(err, check.ErrorMatches, "db error")
+	s.Require().EqualError(err, "db error")
 }
 
-func (s *DatabaseProviderSuite) TestPollLockError(c *check.C) {
+func (s *DatabaseProviderSuite) TestPollLockError() {
 	cstore := &fakeProviderStore{
 		errs: errors.New("database is locked"),
 	}
@@ -212,5 +215,5 @@ func (s *DatabaseProviderSuite) TestPollLockError(c *check.C) {
 	<-allDone
 
 	// Should have erred at least once
-	c.Assert(cstore.count > 0, check.Equals, true)
+	s.Require().True(cstore.count > 0)
 }
