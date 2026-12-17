@@ -10,7 +10,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/dgraph-io/ristretto"
+	"github.com/dgraph-io/ristretto/v2"
 )
 
 // MemoryCache is an in-memory cache, backs FileCache, which controls whether cache entries are put here
@@ -24,7 +24,7 @@ type MemoryCache interface {
 
 type MemoryCacheConfig struct {
 	TTL       time.Duration
-	Ristretto *ristretto.Cache
+	Ristretto *ristretto.Cache[string, any]
 }
 
 // NewMemoryCache - A memory cache isn't bound to a disk cache. It's possible that the two could
@@ -42,7 +42,7 @@ func NewMemoryCache(cfg MemoryCacheConfig) MemoryCache {
 // MemoryCache implementation
 type memoryCache struct {
 	ttl       time.Duration
-	ristretto *ristretto.Cache
+	ristretto *ristretto.Cache[string, any]
 }
 
 func (m *memoryCache) Enabled() (enabled bool) {

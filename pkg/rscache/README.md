@@ -34,8 +34,9 @@ The important pieces of the cache include:
   uses the queue to create it. Create one with `NewFileCache`.
 
 - **MemoryCache** Keeps items in memory. It is built on a
-  [ristretto](https://github.com/dgraph-io/ristretto) cache that you create and
-  pass in. Create one with `NewMemoryCache`.
+  [ristretto](https://github.com/dgraph-io/ristretto) v2 cache
+  (`*ristretto.Cache[string, any]`) that you create and pass in. Create one
+  with `NewMemoryCache`.
 
 - **MemoryBackedFileCache** Puts a `MemoryCache` in front of a `FileCache`. It
   can also decode a cached gob file into an object. Create one with
@@ -157,10 +158,11 @@ fc := rscache.NewFileCache(rscache.FileCacheConfig{
 })
 ```
 
-Optionally, add a memory cache in front of it:
+Optionally, add a memory cache in front of it. The memory cache takes a
+`*ristretto.Cache[string, any]` from `github.com/dgraph-io/ristretto/v2`:
 
 ```go
-rc, err := ristretto.NewCache(&ristretto.Config{
+rc, err := ristretto.NewCache(&ristretto.Config[string, any]{
 	NumCounters: 1000,
 	MaxCost:     1 << 20,
 	BufferItems: 64,
