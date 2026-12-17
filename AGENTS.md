@@ -57,7 +57,7 @@ The `Platform Lib Pipeline` workflow runs `just lint`, `just vet`, then `just te
 - Put test methods on a suite struct that embeds `suite.Suite`. Register each suite with its own function, for example `func TestXxxSuite(t *testing.T) { suite.Run(t, &XxxSuite{}) }`.
 - In a suite method, use `s.Require()` for a check that must stop the test, for example `s.Require().NoError(err)`. Use the methods on `s` for a check that lets the test continue, for example `s.Equal(want, got)`.
 - Name the setup methods `SetupSuite` and `SetupTest`, and the cleanup methods `TearDownTest` and `TearDownSuite`.
-- Tests that need Postgres, MinIO or other services must skip when `testing.Short()` is true, because `just test` runs with `-short`. Example: `c.Skip("... because -short was provided")` in `SetUpSuite`.
+- Tests that need Postgres, MinIO or other services must skip when `testing.Short()` is true, because `just test` runs with `-short`. Example: `s.T().Skip("... because -short was provided")` in `SetupSuite`.
 - `pkg/rsstorage/internal/integration_test` and `pkg/rscache/internal/integration_test` run shared tests across several implementations. They live under `internal` so that importers of `pkg/` do not pull in every implementation and its dependencies.
 - Logger mocks for tests are in `pkg/rslog/rslogtest`.
 - Production packages in `pkg/` must not import `gopkg.in/check.v1`, testify or a test-helper package. If they do, every program that uses them links these test libraries.
