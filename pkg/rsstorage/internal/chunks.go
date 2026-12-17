@@ -265,6 +265,8 @@ func (w *DefaultChunkUtils) writeChunks(
 			return
 		}
 		if err != nil {
+			// The resolver then gets this error, not a closed pipe error.
+			_ = r.CloseWithError(err)
 			sendErr(err)
 			return
 		}
