@@ -5,6 +5,7 @@ package rslog
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 
 	"github.com/sirupsen/logrus"
@@ -144,7 +145,7 @@ func (h *captureMessageHook) Messages() []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
-	return h.messages
+	return slices.Clone(h.messages)
 }
 
 func (h *captureMessageHook) Clear() {
