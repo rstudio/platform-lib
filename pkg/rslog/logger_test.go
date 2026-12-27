@@ -17,6 +17,20 @@ type LoggerSuite struct {
 	suite.Suite
 }
 
+func (s *LoggerSuite) TestCapturingLoggerMessagesReturnsCopy() {
+	logger := NewCapturingLogger(CapturingLoggerOptions{Level: InfoLevel})
+	s.Nil(logger.Messages())
+
+	logger.Infof("original")
+	messages := logger.Messages()
+	s.Require().Len(messages, 1)
+	messages[0] = "modified"
+	s.Equal([]string{"original"}, logger.Messages())
+
+	logger.Clear()
+	s.Equal([]string{}, logger.Messages())
+}
+
 func (s *LoggerSuite) TestLoggers() {
 	original_printf := _log_printf
 	defer func() { _log_printf = original_printf }()
